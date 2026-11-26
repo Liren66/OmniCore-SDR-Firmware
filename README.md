@@ -1,247 +1,250 @@
 # OmniCore-SDR-Firmware
 
-OmniCore SDR 的板端固件与下载工具仓库。OmniCore SDR 是一块基于 AD9361 + Zynq-7020 + CH32H417 的 USB 3.0 软件无线电，
-2 收 2 发，最高 61.44 MS/s。本仓库包含：
+**English** · [简体中文](README.zh-CN.md)
 
-- **Zynq-7020 + AD9361**：PL 逻辑（Vivado）及 PS 裸机软件（Xilinx SDK，no-OS + FSBL）。器件为 `xc7z020clg400-2`，工具版本为 **Vivado / SDK 2018.3**。
-- **CH32H417 USB 3.0 桥接**：双核 RISC-V（V3F + V5F）固件，通过 UHSIF 连接 Zynq，使用 **MounRiver Studio 2 / RISC-V Embedded GCC15**。
-- **FT2232 JTAG 配置工具**：Windows EEPROM 写入程序、FTDI .NET 库和 EEPROM 镜像，见 [工具说明](FIDI_EEPROM_Download_Tool/README.md)。
+Board firmware and flashing tools for OmniCore SDR. OmniCore SDR is a USB 3.0 software-defined radio built on AD9361 + Zynq-7020 + CH32H417, with 2 receive and 2 transmit channels at up to 61.44 MS/s. This repository contains:
 
-主机端驱动、命令行工具和 C API 在 [OmniCore-SDR-Host](https://github.com/Liren66/OmniCore-SDR-Host)（OCH）仓库。
+- **Zynq-7020 + AD9361**: PL logic (Vivado) and PS bare-metal software (Xilinx SDK, no-OS + FSBL). The part is `xc7z020clg400-2`; the tools are **Vivado / SDK 2018.3**.
+- **CH32H417 USB 3.0 bridge**: dual-core RISC-V (V3F + V5F) firmware that connects to the Zynq over UHSIF, built with **MounRiver Studio 2 / RISC-V Embedded GCC15**.
+- **FT2232 JTAG configuration tool**: Windows EEPROM programmer, FTDI .NET library, and EEPROM image; see the [tool notes](FIDI_EEPROM_Download_Tool/README.md).
 
-![OmniCore SDR 系统框图](docs/images/system-architecture.svg)
+The host driver, command-line tool, and C API are in [OmniCore-SDR-Host](https://github.com/Liren66/OmniCore-SDR-Host) (OCH).
 
-各模块、时钟与接口的说明见 [docs/architecture.md](docs/architecture.md)。
+![OmniCore SDR system block diagram](docs/images/system-architecture.svg)
 
-## 功能
+Modules, clocks, and interfaces are described in [docs/architecture.md](docs/architecture.md).
 
-| 类别 | 说明 |
+> The documents under `docs/` and the tool notes are currently in Chinese.
+
+## Features
+
+| Area | Details |
 |---|---|
-| 射频 | AD9361 2R2T（芯片 LO 范围 70 MHz – 6 GHz），采样率最高 61.44 MS/s；支持外部 RX/TX LO（J11/J10）、自定义 FIR、RX DC/IQ 跟踪校正 |
-| 数据传输 | USB 3.0，每个 16 KiB 块带 16 字节头（序号、有效样点数、64 位时间戳），块内整数个样点；12 bit 或 IQ8 格式 |
-| 吞吐 | 1RX、2RX、1T1R、2T2R IQ8 均为 61.44 MS/s；1T2R 58.5 MS/s，2T1R 58 MS/s；2T2R 12 bit 44 MS/s（UHSIF 总线上限约 532 MB/s，RX 与 TX 共享） |
-| 时间与同步 | 64 位样点计数器；外部 PPS（J6）或内部 PPS 对时；定时 RX、定时 TX 突发；溢出丢样数精确可知；带时间的 TX 完成/迟到/欠流事件 |
-| 多板同步 | 无外部参考时菊花链：REF_OUT（J13）输出本板 40 MHz 四分频的 10 MHz 给下一块板的 J3，主板 TRIG（J9）一分多接到每块板的 AD9361_SYNC（J1）；也支持所有板共用 10 MHz + PPS。锁定检查、AD9361 多片同步、公共时间装载，见 [多板同步](docs/multi-board-sync.md) |
-| 参考时钟 | 板载 40 MHz VCTCXO；可由 ADF4002 锁到 J3 的外部 10 MHz，或由 CH32 按 PPS 闭环调节 |
-| 固件升级 | CH32 桥接固件带 Bootloader，`och firmware update` 通过 USB 升级；Zynq 用 `BOOT.bin` 从 SD 卡或 QSPI 启动 |
-| 板级 | RGB 状态灯、风扇温控、Zynq 温度、RSSI、数字接口自检 |
+| RF | AD9361 2R2T (chip LO range 70 MHz – 6 GHz), sample rate up to 61.44 MS/s; external RX/TX LO (J11/J10), custom FIR, RX DC/IQ tracking correction |
+| Data transfer | USB 3.0; every 16 KiB block has a 16-byte header (sequence number, valid sample count, 64-bit timestamp) and holds a whole number of samples; 12-bit or IQ8 format |
+| Throughput | 1RX, 2RX, 1T1R, and 2T2R IQ8 all at 61.44 MS/s; 1T2R 58.5 MS/s, 2T1R 58 MS/s; 2T2R 12-bit 44 MS/s (the UHSIF bus tops out at about 532 MB/s, shared by RX and TX) |
+| Time and sync | 64-bit sample counter; time set from external PPS (J6) or internal PPS; timed RX and timed TX bursts; exact count of samples lost on overflow; timestamped TX done / late / underflow events |
+| Multi-board sync | Without an external reference, daisy chain: REF_OUT (J13) outputs this board's 40 MHz divided by four (10 MHz) to the next board's J3, and the master's TRIG (J9) fans out to every board's AD9361_SYNC (J1). A shared 10 MHz + PPS for all boards also works. Lock checks, AD9361 multi-chip sync, and common time load; see [Multi-board sync](docs/multi-board-sync.md) |
+| Reference clock | On-board 40 MHz VCTCXO; can lock to an external 10 MHz on J3 through the ADF4002, or be disciplined to PPS by the CH32 in closed loop |
+| Firmware update | The CH32 bridge firmware has a bootloader and updates over USB with `och firmware update`; the Zynq boots `BOOT.bin` from SD card or QSPI |
+| Board | RGB status LED, temperature-controlled fan, Zynq temperature, RSSI, digital interface self-test |
 
-## 当前版本
+## Current release
 
-**[v2026.11.08](https://github.com/Liren66/OmniCore-SDR-Firmware/releases/tag/v2026.11.08)**：CH32 桥接固件 1.0.1，`och info` 每次都能读到 USB-C 电流（需 OmniCore Host 0.7.1）；Zynq `BOOT.bin` 同 v2026.11.07.2。
-v2026.11.07.2 新增**多板同步**（FPGA `OC_SYNC_AXI` 1.0，SDK `SDK_CMD_1.2_20261107_SYNC`）：
-无外部参考时菊花链共享 10 MHz 并由主板 TRIG 同步，也支持公共 10 MHz + PPS，见 [多板同步](docs/multi-board-sync.md)。v2026.11.07 起 Zynq 固件为**成帧 USB 传输与硬件时间戳**
-（FPGA `CH32H417_IP` 1.3），原 16 KiB 递增起始头模式已删除。CH32 桥接固件为 **1.0.1**（EP3 诊断查询，`och info` 每次都能读到 USB-C 电流）。
+**[v2026.11.08](https://github.com/Liren66/OmniCore-SDR-Firmware/releases/tag/v2026.11.08)**: CH32 bridge firmware 1.0.1, so `och info` reads the USB-C current every time (needs OmniCore Host 0.7.1); the Zynq `BOOT.bin` is the same as v2026.11.07.2.
+v2026.11.07.2 added **multi-board sync** (FPGA `OC_SYNC_AXI` 1.0, SDK `SDK_CMD_1.2_20261107_SYNC`):
+either a daisy-chained 10 MHz with the master's TRIG for sync when there is no external reference, or a shared 10 MHz + PPS; see [Multi-board sync](docs/multi-board-sync.md). Since v2026.11.07 the Zynq firmware uses **framed USB transfer with hardware timestamps**
+(FPGA `CH32H417_IP` 1.3); the old 16 KiB incrementing start-header mode has been removed. The CH32 bridge firmware is **1.0.1** (EP3 diagnostic query, so `och info` reads the USB-C current every time).
 
-| 组件 | 版本 | 需要的 OmniCore Host |
+| Component | Version | OmniCore Host required |
 |---|---|---|
-| Zynq `BOOT.bin` | v2026.11.07.2（IP 1.3 + OC_SYNC_AXI 1.0） | **0.6.0 及以上**；事件计数 `count` 需 0.6.1，多板同步需 0.7.0 |
-| CH32 桥接 | 1.0.1 | USB 升级需 0.5.0 及以上；每次查询 USB-C 电流需 0.7.1 |
+| Zynq `BOOT.bin` | v2026.11.07.2 (IP 1.3 + OC_SYNC_AXI 1.0) | **0.6.0 or later**; event `count` needs 0.6.1, multi-board sync needs 0.7.0 |
+| CH32 bridge | 1.0.1 | USB update needs 0.5.0 or later; reading USB-C current on every query needs 0.7.1 |
 
-需要旧行为（OCH 0.5.x）请使用 v2026.11.03。历次版本与配套关系见 [更新记录](docs/changelog.md)。
+If you need the old behavior (OCH 0.5.x), use v2026.11.03. Past releases and their matching versions are in the [changelog](docs/changelog.md).
 
-## 文档
+## Documentation
 
-| 文档 | 内容 |
+| Document | Contents |
 |---|---|
-| [docs/architecture.md](docs/architecture.md) | 系统框图、数据通路、时钟、UHSIF 带宽、AXI 地址、中断、关键引脚 |
-| [docs/hw-timestamps.md](docs/hw-timestamps.md) | 时间基准、成帧格式、定时 RX/TX、寄存器、多机同步、实测与吞吐对比 |
-| [docs/multi-board-sync.md](docs/multi-board-sync.md) | 多板同步：接线、OC_SYNC_AXI、SDK 命令、同步过程与限制 |
-| [docs/sdk-commands.md](docs/sdk-commands.md) | 当前 SDK 命令、事务信封、异步事件、典型流程 |
-| [docs/build.md](docs/build.md) | 仿真、IP 打包、位流、SDK、BOOT.bin、JTAG 加载、ILA 调试、发布清单 |
-| [docs/changelog.md](docs/changelog.md) | 版本历史与固件 / 上位机配套表 |
-| [OmniCore-SDR-Bridge/README.md](OmniCore-SDR-Bridge/README.md) | CH32 桥接固件：USB 端点、Flash 布局、Bootloader、升级协议 |
-| [COMMAND_PROTOCOL_V1.txt](OmniCore-SDR-Firmware.sdk/COMMAND_PROTOCOL_V1.txt) | SDK 命令协议的历次扩展记录（含已删除的旧机制） |
-| [FIDI_EEPROM_Download_Tool/README.md](FIDI_EEPROM_Download_Tool/README.md) | FT2232 JTAG 接口 EEPROM 配置 |
+| [docs/architecture.md](docs/architecture.md) | System block diagram, data path, clocks, UHSIF bandwidth, AXI addresses, interrupts, key pins |
+| [docs/hw-timestamps.md](docs/hw-timestamps.md) | Time base, frame format, timed RX/TX, registers, multi-device sync, measurements and throughput comparison |
+| [docs/multi-board-sync.md](docs/multi-board-sync.md) | Multi-board sync: wiring, OC_SYNC_AXI, SDK commands, sync sequence, and limits |
+| [docs/sdk-commands.md](docs/sdk-commands.md) | Current SDK commands, transaction envelope, async events, typical flows |
+| [docs/build.md](docs/build.md) | Simulation, IP packaging, bitstream, SDK, BOOT.bin, JTAG load, ILA debugging, release checklist |
+| [docs/changelog.md](docs/changelog.md) | Version history and firmware / host compatibility table |
+| [OmniCore-SDR-Bridge/README.md](OmniCore-SDR-Bridge/README.md) | CH32 bridge firmware: USB endpoints, flash layout, bootloader, update protocol |
+| [COMMAND_PROTOCOL_V1.txt](OmniCore-SDR-Firmware.sdk/COMMAND_PROTOCOL_V1.txt) | History of SDK command protocol extensions (including removed mechanisms) |
+| [FIDI_EEPROM_Download_Tool/README.md](FIDI_EEPROM_Download_Tool/README.md) | FT2232 JTAG interface EEPROM configuration |
 
-## 快速开始
+## Quick start
 
-1. 从 [Releases](https://github.com/Liren66/OmniCore-SDR-Firmware/releases) 下载同一版本的附件，核对 `SHA256SUMS.txt`。
-2. 把 `BOOT.bin` 放到 SD 卡启动分区根目录（或写入 QSPI Flash）后上电。
-3. 安装 [OmniCore Host](https://github.com/Liren66/OmniCore-SDR-Host/releases) 0.6.0 及以上，连接 USB 3.0 口，运行：
+1. Download the assets of one release from [Releases](https://github.com/Liren66/OmniCore-SDR-Firmware/releases) and check them against `SHA256SUMS.txt`.
+2. Put `BOOT.bin` in the root of the SD card's boot partition (or write it to QSPI flash) and power on.
+3. Install [OmniCore Host](https://github.com/Liren66/OmniCore-SDR-Host/releases) 0.6.0 or later, connect the USB 3.0 port, and run:
 
    ```bash
    och find
    och info
    ```
 
-   `och info` 能打开设备，说明 Zynq 固件与上位机版本配套。
-4. 运行 `och firmware info` 检查 CH32 桥接固件；低于当前版本时按下文升级。
+   If `och info` opens the device, the Zynq firmware and host versions match.
+4. Run `och firmware info` to check the CH32 bridge firmware; if it is older than the current release, update it as described below.
 
-## 下载与烧录
+## Downloads and flashing
 
-| 文件 | 对应器件 | 内容与使用方式 |
+| File | Target | Contents and use |
 |---|---|---|
-| `BOOT.bin` | Zynq-7020 | FSBL + FPGA 位流 + no-OS 应用（v2026.11.07 起为成帧传输，需 OmniCore Host 0.6.0+）。SD 启动时放在启动分区根目录，文件名保持 `BOOT.bin`；使用板上 Flash 启动时，通过 Xilinx SDK 的 Flash 编程流程写入。 |
-| `Merge.bin` | CH32H417 | 完整 CH32 镜像：V3F stage-0（`0x0`）、V5F 应用（`0x20000`，头部在 `0x3FF00`）、V5F Bootloader（`0x40000`），间隙填充 `0xFF`。首次安装或更新 Bootloader 时用 WCH-Link 烧录，起始地址 `0x08000000`。 |
-| `OmniCore-Bridge-<版本>.ocfw` | CH32H417 | 仅 V5F 应用的 USB 升级包（64 字节头 + 镜像，带 CRC）。设备已装 1.0.0 及以上固件时，运行 `och firmware update OmniCore-Bridge-<版本>.ocfw`（OmniCore Host 0.5.0+）。 |
-| `FIDI_EEPROM_Download_Tool.zip` | FT2232 JTAG 接口 | Windows EEPROM 配置工具及配套文件，解压后按[工具说明](FIDI_EEPROM_Download_Tool/README.md)使用。 |
-| `SHA256SUMS.txt` | 校验文件 | 固件镜像、升级包与工具压缩包的 SHA-256，用于确认下载文件完整。 |
+| `BOOT.bin` | Zynq-7020 | FSBL + FPGA bitstream + no-OS application (framed transfer since v2026.11.07; needs OmniCore Host 0.6.0+). For SD boot, put it in the root of the boot partition and keep the name `BOOT.bin`; for on-board flash boot, write it with the Xilinx SDK flash programming flow. |
+| `Merge.bin` | CH32H417 | Full CH32 image: V3F stage-0 (`0x0`), V5F application (`0x20000`, header at `0x3FF00`), V5F bootloader (`0x40000`), gaps filled with `0xFF`. Flash it with a WCH-Link at start address `0x08000000` for a first install or a bootloader update. |
+| `OmniCore-Bridge-<version>.ocfw` | CH32H417 | USB update package for the V5F application only (64-byte header + image, with CRC). If the device already has firmware 1.0.0 or later, run `och firmware update OmniCore-Bridge-<version>.ocfw` (OmniCore Host 0.5.0+). |
+| `FIDI_EEPROM_Download_Tool.zip` | FT2232 JTAG interface | Windows EEPROM configuration tool and its files; unzip and follow the [tool notes](FIDI_EEPROM_Download_Tool/README.md). |
+| `SHA256SUMS.txt` | Checksums | SHA-256 of the firmware images, update package, and tool archive, to confirm the downloads are intact. |
 
-各镜像分别用于对应芯片，不能互换。建议配套更新同一 Release 的镜像。
-Windows 下可用 `Get-FileHash .\BOOT.bin, .\Merge.bin, .\*.ocfw, .\FIDI_EEPROM_Download_Tool.zip -Algorithm SHA256` 与校验文件比对。
-早于 1.0.0 的 CH32 固件没有 Bootloader，需要先用 WCH-Link 烧一次 `Merge.bin`，之后即可走 USB 升级。
+Each image is for its own chip; they are not interchangeable. Update with images from the same release.
+On Windows, compare with the checksum file using `Get-FileHash .\BOOT.bin, .\Merge.bin, .\*.ocfw, .\FIDI_EEPROM_Download_Tool.zip -Algorithm SHA256`.
+CH32 firmware older than 1.0.0 has no bootloader; flash `Merge.bin` once with a WCH-Link, after which USB updates work.
 
-调试时也可以不写 SD/Flash，直接经 JTAG 把位流和程序加载到 RAM，掉电即恢复，见 [构建与调试](docs/build.md#8-jtag-加载到-ram不写-flash)。
+For debugging you can skip SD/flash and load the bitstream and program into RAM over JTAG; it is gone after power-off. See [Build and debug](docs/build.md#8-jtag-加载到-ram不写-flash).
 
-### 升级 CH32 桥接固件
+### Updating the CH32 bridge firmware
 
-**第 1 步：确认设备当前固件。** 安装 [OmniCore Host](https://github.com/Liren66/OmniCore-SDR-Host/releases) 0.5.0 或更高版本，
-关闭其他正在使用 SDR 的软件，然后运行：
+**Step 1: check the firmware on the device.** Install [OmniCore Host](https://github.com/Liren66/OmniCore-SDR-Host/releases) 0.5.0 or later,
+close any other software using the SDR, and run:
 
 ```bash
 och firmware info
 ```
 
-| 显示 | 含义 | 下一步 |
+| Output | Meaning | Next |
 |---|---|---|
-| `Mode: application`，`Bootloader: 1.0.0` 或更高 | 已有 Bootloader | 直接做第 3 步 |
-| `Mode: legacy`，或 `Bootloader: none` | 旧固件，或只烧过 MounRiver 调试镜像 | 先做第 2 步（只需一次） |
-| `Mode: bootloader` | 设备停在 Bootloader（例如上次升级被中断） | 直接做第 3 步 |
+| `Mode: application`, `Bootloader: 1.0.0` or later | Bootloader present | Go straight to step 3 |
+| `Mode: legacy`, or `Bootloader: none` | Old firmware, or only a MounRiver debug image was flashed | Do step 2 first (once only) |
+| `Mode: bootloader` | Device is waiting in the bootloader (for example, a previous update was interrupted) | Go straight to step 3 |
 
-**第 2 步（只需一次）：用 WCH-Link 烧录 `Merge.bin`。**
+**Step 2 (once only): flash `Merge.bin` with a WCH-Link.**
 
-1. 将 WCH-Link 的 SWDIO/SWCLK 接到 CH32 的 PB9/PB8。这两个引脚同时是 Type-C 口的 USB2 D-/D+，
-   需要使用把 D+/D- 引出到 WCH-Link 的线缆或测试点。
-2. 用 MounRiver Studio 2 的下载工具或 WCH-LinkUtility，芯片选 CH32H417，文件选 `Merge.bin`，
-   起始地址 `0x08000000`，下载并校验。从源码构建时也可在 `OmniCore-SDR-Bridge/` 中运行 `make flash`。
-3. 桥接固件启动 3 秒后会把这两个引脚交给 USB2，WCH-Link 随之无法连接。已装 1.0.0 及以上固件时，
-   先运行 `och firmware enter` 让设备进入 Bootloader（走 USB3 时不占用 SWD），再下载；
-   旧固件需在上电后 3 秒内开始下载。
-4. 下载完成后恢复正常的 USB 连接，运行 `och firmware info`，应显示 `Bootloader: 1.0.0`。
+1. Connect the WCH-Link SWDIO/SWCLK to CH32 PB9/PB8. These pins are also the USB2 D-/D+ of the Type-C port,
+   so you need a cable or test points that bring D+/D- out to the WCH-Link.
+2. In the MounRiver Studio 2 download tool or WCH-LinkUtility, choose chip CH32H417, file `Merge.bin`,
+   start address `0x08000000`, then download and verify. When building from source you can also run `make flash` in `OmniCore-SDR-Bridge/`.
+3. Three seconds after the bridge firmware starts, it hands these pins to USB2 and the WCH-Link can no longer connect. With firmware 1.0.0 or later,
+   run `och firmware enter` first to put the device in the bootloader (which uses USB3 and leaves SWD free), then download;
+   with older firmware, start the download within 3 seconds of power-on.
+4. After the download, restore the normal USB connection and run `och firmware info`; it should show `Bootloader: 1.0.0`.
 
-**第 3 步：通过 USB 升级。** 从 Release 下载 `OmniCore-Bridge-<版本>.ocfw`，运行：
+**Step 3: update over USB.** Download `OmniCore-Bridge-<version>.ocfw` from the release and run:
 
 ```bash
-och firmware update OmniCore-Bridge-<版本>.ocfw
+och firmware update OmniCore-Bridge-<version>.ocfw
 ```
 
-依次显示 Entering bootloader、Erasing、Writing、Verifying、Restarting，约 5 秒后提示
-`Bridge firmware <版本> installed.`。升级过程中不要拔线、断电或关闭窗口。
-多台设备时加 `--serial <序列号>`（序列号见 `och find`）；`och firmware check FILE.ocfw` 可先离线校验文件。
+It shows Entering bootloader, Erasing, Writing, Verifying, and Restarting, and after about 5 seconds reports
+`Bridge firmware <version> installed.`. Do not unplug, power off, or close the window during the update.
+With several devices connected, add `--serial <serial>` (serials are shown by `och find`); `och firmware check FILE.ocfw` validates a file offline first.
 
-**中断与恢复。**
+**Interruptions and recovery.**
 
-- 升级中途断电、拔线或程序被关闭：重新连接后再执行一次 `och firmware update` 即可，设备会停在 Bootloader 等待。
-- 设备停在 Bootloader、不想升级：运行 `och firmware boot` 回到原有应用。
-- 设备处于 Bootloader 时，`och info` 和收发命令会提示先用 `och firmware`，这是正常现象。
-- Windows 驱动和 Linux udev 规则无需改动：Bootloader 使用与应用相同的 USB 标识。
+- Power lost, cable pulled, or program closed mid-update: reconnect and run `och firmware update` again; the device waits in the bootloader.
+- Device is in the bootloader and you don't want to update: run `och firmware boot` to return to the existing application.
+- While the device is in the bootloader, `och info` and the streaming commands tell you to use `och firmware` first; this is expected.
+- The Windows driver and Linux udev rules need no changes: the bootloader uses the same USB IDs as the application.
 
-USB 设备标识为 `1a86:5537`：EP1 IN/OUT 传输 IQ 数据，EP2 IN/OUT 承载 USART1 控制通道，
-EP3 IN 输出诊断信息。桥接固件、Bootloader 与 USB 升级协议详见 [Bridge README](OmniCore-SDR-Bridge/README.md)。
+The USB device ID is `1a86:5537`: EP1 IN/OUT carries IQ data, EP2 IN/OUT carries the USART1 control channel,
+and EP3 IN outputs diagnostics. The bridge firmware, bootloader, and USB update protocol are described in the [Bridge README](OmniCore-SDR-Bridge/README.md).
 
-## 板上接口
+## Board connectors
 
-| 接口 | 用途 |
+| Connector | Use |
 |---|---|
-| USB 3.0 Type-C | 数据与控制（CH32H417，`1a86:5537`） |
-| J3 | 外部 10 MHz 参考输入（ADF4002 驯服板载 40 MHz） |
-| J6 | 外部 PPS 输入（丝印 `10M_EXT`，实际网络为 `PPS_EXT`） |
-| J10 / J11 | TX / RX 外部 LO 输入（频率为 2 × RF） |
-| JTAG（FT2232） | Zynq 调试与下载；FT2232 的 EEPROM 配置工具在 `FIDI_EEPROM_Download_Tool/` |
-| SD 卡 / QSPI | Zynq 启动镜像 `BOOT.bin` |
+| USB 3.0 Type-C | Data and control (CH32H417, `1a86:5537`) |
+| J3 | External 10 MHz reference input (ADF4002 disciplines the on-board 40 MHz) |
+| J6 | External PPS input (silkscreen says `10M_EXT`; the net is actually `PPS_EXT`) |
+| J10 / J11 | TX / RX external LO input (frequency is 2 × RF) |
+| JTAG (FT2232) | Zynq debug and download; the FT2232 EEPROM configuration tool is in `FIDI_EEPROM_Download_Tool/` |
+| SD card / QSPI | Zynq boot image `BOOT.bin` |
 
-## 目录
+## Layout
 
 ```text
-OmniCore-SDR-Firmware.xpr          Vivado 工程
-OmniCore-SDR-Firmware.srcs/        block design（system.bd）、顶层 wrapper、约束（constrain.xdc）
-ip_repo/adi/                       ADI hdl_2018_r2 IP（axi_ad9361 等）
+OmniCore-SDR-Firmware.xpr          Vivado project
+OmniCore-SDR-Firmware.srcs/        block design (system.bd), top-level wrapper, constraints (constrain.xdc)
+ip_repo/adi/                       ADI hdl_2018_r2 IP (axi_ad9361, etc.)
 ip_repo/user/CH32H417_IP/ip_repo/
-  CH32H417_IP_1.0/                 自研 CH32H417_IP 1.3（UHSIF 成帧传输、时间基准）
-    src/                           成帧状态机、时间基准、异步 FIFO、跨时钟域握手、FIFO Generator 子 IP
-    hdl/                           IP 顶层与 AXI-Lite 寄存器
-    drivers/                       SDK 驱动（BSP 生成时复制）
-    sim/                           自检仿真（run_sim.sh，Vivado xsim）
-    scripts/                       IP 重新打包（package_ip.tcl）
-  BOARD_CTRL_AXI_1.0/              RGB 灯与风扇 PWM
+  CH32H417_IP_1.0/                 In-house CH32H417_IP 1.3 (UHSIF framed transfer, time base)
+    src/                           Framing state machine, time base, async FIFO, clock-domain handshake, FIFO Generator sub-IP
+    hdl/                           IP top level and AXI-Lite registers
+    drivers/                       SDK driver (copied when the BSP is generated)
+    sim/                           Self-checking simulation (run_sim.sh, Vivado xsim)
+    scripts/                       IP repackaging (package_ip.tcl)
+  BOARD_CTRL_AXI_1.0/              RGB LED and fan PWM
 scripts/
-  build_time_base_bitstream.tcl    升级 BD 中的 IP、生成位流、导出 hdf 与报告
-  jtag_run.tcl                     JTAG 加载位流与 ELF 到 RAM（不写 Flash）
-docs/                              架构、时间戳、命令、构建与更新记录
+  build_time_base_bitstream.tcl    Upgrade IP in the BD, generate bitstream, export hdf and reports
+  jtag_run.tcl                     Load bitstream and ELF into RAM over JTAG (no flash write)
+docs/                              Architecture, timestamps, commands, build, and changelog
 OmniCore-SDR-Firmware.sdk/
-  system_wrapper_hw_platform_0/    硬件平台（hdf、bitstream、ps7_init）
-  OmniCore-SDR-no-OS/              AD9361 驱动、SDK 命令（src/console_commands/）和 bootimage/
+  system_wrapper_hw_platform_0/    Hardware platform (hdf, bitstream, ps7_init)
+  OmniCore-SDR-no-OS/              AD9361 driver, SDK commands (src/console_commands/), and bootimage/
   OmniCore-SDR-FSBL/               FSBL
-  *_bsp/                           两个 BSP
-  COMMAND_PROTOCOL_V1.txt          SDK 命令协议历次扩展记录
+  *_bsp/                           Two BSPs
+  COMMAND_PROTOCOL_V1.txt          History of SDK command protocol extensions
 OmniCore-SDR-Bridge/
-  UHSIF_DEVICE.wvsln               MounRiver Studio 2 解决方案（V3F、V5F，调试用）
-  Makefile                         命令行构建三个镜像及 Merge.bin、.ocfw（发布用）
-  V3F/                             V3F 核：stage-0，选择 V5F 启动应用还是 Bootloader
-  V5F/                             V5F 核应用
-  Boot/                            V5F Bootloader（USB 升级）
-  Common/                          共用代码（USB 协议栈、ocfw 升级协议）、链接脚本、libUHSIF.a
-  SRC/                             CH32H417 外设库、内核和启动文件
-  tools/ocfw_pack.py               生成 .ocfw 升级包和 Merge.bin
-FIDI_EEPROM_Download_Tool/         FT2232 JTAG EEPROM 配置程序、FTDI 库与镜像
+  UHSIF_DEVICE.wvsln               MounRiver Studio 2 solution (V3F, V5F; for debugging)
+  Makefile                         Command-line build of the three images plus Merge.bin and .ocfw (for releases)
+  V3F/                             V3F core: stage-0, chooses whether V5F boots the application or the bootloader
+  V5F/                             V5F core application
+  Boot/                            V5F bootloader (USB update)
+  Common/                          Shared code (USB stack, ocfw update protocol), linker scripts, libUHSIF.a
+  SRC/                             CH32H417 peripheral library, core, and startup files
+  tools/ocfw_pack.py               Builds the .ocfw update package and Merge.bin
+FIDI_EEPROM_Download_Tool/         FT2232 JTAG EEPROM configuration program, FTDI library, and image
 ```
 
-## 重新编译
+## Building
 
-完整步骤（含仿真、IP 打包、ILA 调试与发布清单）见 [docs/build.md](docs/build.md)。简要流程：
+The full procedure (simulation, IP packaging, ILA debugging, and release checklist) is in [docs/build.md](docs/build.md). In short:
 
-### Zynq：BOOT.bin
+### Zynq: BOOT.bin
 
-1. **位流**：用 Vivado 2018.3 打开 `OmniCore-SDR-Firmware.xpr` 直接 Generate Bitstream，或在命令行运行
-   `vivado -mode batch -source scripts/build_time_base_bitstream.tcl -tclargs <输出目录>`。
-   IP 库路径为 `$PPRDIR/ip_repo/adi` 和 `$PPRDIR/ip_repo/user`；block design 的生成产物不在仓库中，构建时重新生成。
-2. **SDK**：把新的位流和 hdf 导出到 `OmniCore-SDR-Firmware.sdk`，以该目录为工作区启动 SDK，
-   通过 File → Import → Existing Projects 导入两个 BSP、FSBL、no-OS 共四个工程后编译。只改 SDK 代码时可跳过第 1 步。
-3. **打包**：`OmniCore-SDR-no-OS/bootimage/output.bif` 依次打包 FSBL、`system_wrapper.bit` 和 no-OS 应用。
-   BIF 中是绝对路径，clone 到其他位置后需先更新。在 SDK 中使用 Create Boot Image，或在已配置 Xilinx 工具环境的终端中运行：
+1. **Bitstream**: open `OmniCore-SDR-Firmware.xpr` in Vivado 2018.3 and run Generate Bitstream, or from the command line run
+   `vivado -mode batch -source scripts/build_time_base_bitstream.tcl -tclargs <output dir>`.
+   The IP repositories are `$PPRDIR/ip_repo/adi` and `$PPRDIR/ip_repo/user`; block design generated products are not in the repository and are regenerated at build time.
+2. **SDK**: export the new bitstream and hdf to `OmniCore-SDR-Firmware.sdk`, start the SDK with that folder as the workspace,
+   import the two BSPs, FSBL, and no-OS (four projects) with File → Import → Existing Projects, and build. If you only changed SDK code, skip step 1.
+3. **Package**: `OmniCore-SDR-no-OS/bootimage/output.bif` packs the FSBL, `system_wrapper.bit`, and the no-OS application in that order.
+   The BIF uses absolute paths; update them if you cloned elsewhere. Use Create Boot Image in the SDK, or run this in a terminal with the Xilinx tools on the path:
 
 ```text
 bootgen -image OmniCore-SDR-Firmware.sdk/OmniCore-SDR-no-OS/bootimage/output.bif -arch zynq -o BOOT.bin -w on
 ```
 
-SDK 图形界面生成的镜像通常位于 `OmniCore-SDR-Firmware.sdk/OmniCore-SDR-no-OS/bootimage/BOOT.bin`。
-打包和发布时请核对该镜像使用的三个输入文件，避免误用 SDK 工作区根目录中的旧副本。
+An image built from the SDK GUI is usually at `OmniCore-SDR-Firmware.sdk/OmniCore-SDR-no-OS/bootimage/BOOT.bin`.
+When packaging and releasing, check the three input files that image used so you don't pick up a stale copy from the SDK workspace root.
 
-### CH32H417：Merge.bin 与 .ocfw
+### CH32H417: Merge.bin and .ocfw
 
-发布镜像由命令行构建（需要已安装 MounRiver Studio 2 及 Python 3），在 Git Bash 中运行：
+Release images are built from the command line (needs MounRiver Studio 2 and Python 3 installed). In Git Bash, run:
 
 ```bash
 cd OmniCore-SDR-Bridge && make
 ```
 
-`build/` 下生成 `Merge.bin`、`OmniCore-Bridge-<版本>.ocfw` 及三个核的 ELF/BIN。版本号在
-`Common/fw_version.h`，构建号取自 `git describe`。`make flash` 用 WCH-Link 烧录 `Merge.bin`。
+This produces `Merge.bin`, `OmniCore-Bridge-<version>.ocfw`, and the ELF/BIN of the three cores under `build/`. The version number is in
+`Common/fw_version.h`; the build number comes from `git describe`. `make flash` flashes `Merge.bin` with a WCH-Link.
 
-日常调试仍可用 MounRiver Studio 2 打开 `UHSIF_DEVICE.wvsln`（V3F、V5F 两个工程，`mate` 路径需指向本机检出位置）。
-MRS 生成的 `V5F/obj/Merge.Bin` 不含 Bootloader 和应用头，只用于调试，不作为发布文件；
-stage-0 遇到已编程的应用照常启动，因此调试下载不受影响。
+For day-to-day debugging you can still open `UHSIF_DEVICE.wvsln` in MounRiver Studio 2 (two projects, V3F and V5F; the `mate` path must point to your local checkout).
+The `V5F/obj/Merge.Bin` that MRS produces has no bootloader or application header; it is for debugging only and is not a release file.
+Stage-0 boots an already programmed application as usual, so debug downloads still work.
 
-## 版本管理与发布
+## Version control and releases
 
-原 OmniCore-SDR-Bridge 工程已移入本仓库的 `OmniCore-SDR-Bridge/`，作为普通源码目录维护，
-不包含独立 Git 元数据，也不是子模块；Bridge 的历史没有合并到 Firmware 的 Git 历史中。Zynq 和 CH32 固件从本仓库统一发布。
+The former OmniCore-SDR-Bridge project now lives in `OmniCore-SDR-Bridge/` in this repository as an ordinary source folder.
+It has no separate Git metadata and is not a submodule; the Bridge history was not merged into the Firmware Git history. The Zynq and CH32 firmware are released together from this repository.
 
-`.runs`、`.cache`、`.ip_user_files`、block design 生成产物、SDK `.metadata`、`Debug/`、
-Bridge 的 `obj/`、`build/`、`.mrs/`、IP 仿真目录 `sim/xsim_work/` 和本地 `dist/` 发布目录均被忽略。
-`system_wrapper_hw_platform_0/system_wrapper.bit` 是打包输入，保留在仓库中。
+`.runs`, `.cache`, `.ip_user_files`, block design generated products, SDK `.metadata`, `Debug/`,
+the Bridge `obj/`, `build/`, `.mrs/`, the IP simulation folder `sim/xsim_work/`, and the local `dist/` release folder are all ignored.
+`system_wrapper_hw_platform_0/system_wrapper.bit` is a packaging input and stays in the repository.
 
-预编译的 `BOOT.bin`、`Merge.bin`、`OmniCore-Bridge-<版本>.ocfw`、`FIDI_EEPROM_Download_Tool.zip` 及 `SHA256SUMS.txt` 通过 GitHub Release 附件分发。
-Release 标签（`vYYYY.MM.DD`）对应统一源码版本；发布说明记录镜像来源、上位机版本要求及验证范围。
+Prebuilt `BOOT.bin`, `Merge.bin`, `OmniCore-Bridge-<version>.ocfw`, `FIDI_EEPROM_Download_Tool.zip`, and `SHA256SUMS.txt` are distributed as GitHub release assets.
+A release tag (`vYYYY.MM.DD`) marks one source version for everything; the release notes record where the images came from, the host version required, and what was verified.
 
-FT2232 工具以已有二进制及配套文件纳入 Git，本仓库尚未包含其应用程序源码。
+The FT2232 tool is checked into Git as existing binaries and supporting files; this repository does not yet include its application source.
 
-## 许可证
+## License
 
-本项目可由项目著作权人自主授权、且未另行注明许可的原创代码与文档，采用
-**GNU General Public License v3.0 only（SPDX：`GPL-3.0-only`）**。
-完整协议见 [LICENSE](LICENSE)。
+Original code and documentation in this project that the copyright holders can license themselves, and that are not marked otherwise, are released under
+**GNU General Public License v3.0 only (SPDX: `GPL-3.0-only`)**.
+See [LICENSE](LICENSE) for the full text.
 
-第三方代码、库、工具及其衍生文件保留各自原有版权声明和许可条件；本项目的 GPL-3.0 声明
-不替代这些条款，也不授予第三方材料原许可之外的权利。具体范围见
-[第三方许可说明](THIRD_PARTY_NOTICES.md)。
+Third-party code, libraries, tools, and files derived from them keep their original copyright notices and license terms. This project's GPL-3.0 notice
+does not replace those terms and grants no rights to third-party material beyond its original license. See the
+[third-party notices](THIRD_PARTY_NOTICES.md) for the details.
 
-部分第三方组件带有芯片使用限制，FT2232 工具也未附应用程序源码。因此，本次添加 GPL-3.0
-不表示整个仓库及所有预编译附件已统一按 GPL-3.0 授权，或已完成组合固件的 GPL 兼容性确认。
+Some third-party components carry restrictions on which chips they may be used with, and the FT2232 tool comes without application source. So adding GPL-3.0
+does not mean the whole repository and all prebuilt assets are licensed under GPL-3.0, or that GPL compatibility of the combined firmware has been confirmed.
 
-## 第三方代码
+## Third-party code
 
-- `ip_repo/adi/` 来自 [ADI hdl](https://github.com/analogdevicesinc/hdl) `hdl_2018_r2`，遵循其原许可证。
-- 应用程序中的 AD9361 驱动（`ad9361*.c/h` 等）基于 ADI no-OS `2018_R2` 修改，保留并遵循其原版权声明。
-- `OmniCore-SDR-Bridge/SRC/`、`Common/` 中部分代码及 `libUHSIF.a` 来自沁恒 CH32H417 EVT 例程，按其声明仅可用于沁恒生产的微控制器。
+- `ip_repo/adi/` comes from [ADI hdl](https://github.com/analogdevicesinc/hdl) `hdl_2018_r2` and follows its original license.
+- The AD9361 driver in the application (`ad9361*.c/h` and others) is modified from ADI no-OS `2018_R2` and keeps and follows its original copyright notices.
+- Parts of `OmniCore-SDR-Bridge/SRC/` and `Common/`, and `libUHSIF.a`, come from the WCH CH32H417 EVT examples and, per their notice, may only be used with microcontrollers made by WCH.
