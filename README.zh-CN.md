@@ -19,7 +19,8 @@ OmniCore SDR 的板端固件与下载工具仓库。OmniCore SDR 是一块基于
 
 | 类别 | 说明 |
 |---|---|
-| 射频 | AD9361 2R2T（芯片 LO 范围 70 MHz – 6 GHz），采样率最高 61.44 MS/s；支持外部 RX/TX LO（J11/J10）、自定义 FIR、RX DC/IQ 跟踪校正 |
+| 射频 | AD9361 2R2T（芯片 LO 范围 70 MHz – 6 GHz），采样率最高 61.44 MS/s；支持外部 RX/TX LO（J11/J10）、自定义 FIR（`v2026.12.02` 起上电默认关闭）、RX DC/IQ 跟踪校正 |
+| 硬件跳频 | PL 跳频引擎 `OC_HOP_ENGINE_AXI` v1.1（`0x43C40000`），70 MHz – 6 GHz 样点精确同步跳频：双向 FDD 最高 10,000 跳/秒（`100–100,000 µs`），单向 RX/TX 最高 20,000 跳/秒（`50–100,000 µs`），支持不断流在线热切换 |
 | 数据传输 | USB 3.0，每个 16 KiB 块带 16 字节头（序号、有效样点数、64 位时间戳），块内整数个样点；12 bit 或 IQ8 格式 |
 | 吞吐 | 1RX、2RX、1T1R、2T2R IQ8 均为 61.44 MS/s；1T2R 58.5 MS/s，2T1R 58 MS/s；2T2R 12 bit 44 MS/s（UHSIF 总线上限约 532 MB/s，RX 与 TX 共享） |
 | 时间与同步 | 64 位样点计数器；外部 PPS（J6）或内部 PPS 对时；定时 RX、定时 TX 突发；溢出丢样数精确可知；带时间的 TX 完成/迟到/欠流事件 |
@@ -30,14 +31,11 @@ OmniCore SDR 的板端固件与下载工具仓库。OmniCore SDR 是一块基于
 
 ## 当前版本
 
-**[v2026.11.08](https://github.com/Liren66/OmniCore-SDR-Firmware/releases/tag/v2026.11.08)**：CH32 桥接固件 1.0.1，`och info` 每次都能读到 USB-C 电流（需 OmniCore Host 0.7.1）；Zynq `BOOT.bin` 同 v2026.11.07.2。
-v2026.11.07.2 新增**多板同步**（FPGA `OC_SYNC_AXI` 1.0，SDK `SDK_CMD_1.2_20261107_SYNC`）：
-无外部参考时菊花链共享 10 MHz 并由主板 TRIG 同步，也支持公共 10 MHz + PPS，见 [多板同步](docs/multi-board-sync.md)。v2026.11.07 起 Zynq 固件为**成帧 USB 传输与硬件时间戳**
-（FPGA `CH32H417_IP` 1.3），原 16 KiB 递增起始头模式已删除。CH32 桥接固件为 **1.0.1**（EP3 诊断查询，`och info` 每次都能读到 USB-C 电流）。
+**[v2026.12.02](https://github.com/Liren66/OmniCore-SDR-Firmware/releases/tag/v2026.12.02)**：Zynq 固件 **`SDK_CMD_1.3_20261202_HOP`**，新增 FPGA 硬件跳频引擎（**`OC_HOP_ENGINE_AXI` v1.1**：单向最高 20,000 跳/秒、双向 FDD 最高 10,000 跳/秒，支持不断流在线热切换），并默认在初始化时关闭 AD9361 内部 FIR；CH32 桥接固件保持 **1.0.1**（同 [v2026.11.08](https://github.com/Liren66/OmniCore-SDR-Firmware/releases/tag/v2026.11.08)）。配套上位机：**[OmniCore Host 0.9.1](https://github.com/Liren66/OmniCore-SDR-Host/releases/tag/v0.9.1)**（硬件跳频功能需 0.9.0+）。
 
 | 组件 | 版本 | 需要的 OmniCore Host |
 |---|---|---|
-| Zynq `BOOT.bin` | v2026.11.07.2（IP 1.3 + OC_SYNC_AXI 1.0） | **0.6.0 及以上**；事件计数 `count` 需 0.6.1，多板同步需 0.7.0 |
+| Zynq `BOOT.bin` | v2026.12.02（`CH32H417_IP` 1.3 + `OC_SYNC_AXI` 1.0 + `OC_HOP_ENGINE_AXI` 1.1） | **0.6.0 及以上**；硬件跳频（`och_hop_*`、`hop_sweep`、`hop_benchmark`）需 **0.9.0+**（推荐 **0.9.1**） |
 | CH32 桥接 | 1.0.1 | USB 升级需 0.5.0 及以上；每次查询 USB-C 电流需 0.7.1 |
 
 需要旧行为（OCH 0.5.x）请使用 v2026.11.03。历次版本与配套关系见 [更新记录](docs/changelog.md)。

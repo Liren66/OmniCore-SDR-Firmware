@@ -702,6 +702,9 @@ int sdr_fir_boot(void)
         rc = ad9361_set_tx_fir_config(ad9361_phy, active_tx_fir);
     }
     if (!rc) {
+        rc = ad9361_set_trx_fir_en_dis(ad9361_phy, 0);
+    }
+    if (!rc) {
         rc = fir_verify_coeff(0, active_rx_fir.rx_coef, active_rx_fir.rx_coef_size,
                               active_rx_fir.rx_gain, active_rx_fir.rx_dec);
     }

@@ -34,6 +34,8 @@ ip_repo/**/*.srcs/
 ip_repo/user/CH32H417_IP/managed_ip_project/
 ip_repo/**/BOARD_CTRL_AXI_1.0/build/
 ip_repo/**/OC_SYNC_AXI_1.0/build/
+ip_repo/**/OC_HOP_ENGINE_AXI_1.0/build/
+ip_repo/**/OC_HOP_ENGINE_AXI_1.0/sim_work/
 
 # CH32H417_IP sub-IPs: keep only the .xci, Vivado regenerates the rest
 ip_repo/**/CH32H417_IP_1.0/src/*/*
@@ -49,11 +51,13 @@ OmniCore-SDR-Firmware.sdk/webtalk/
 OmniCore-SDR-Firmware.sdk/*/Debug/
 OmniCore-SDR-Firmware.sdk/*/Release/
 OmniCore-SDR-Firmware.sdk/*_hw_platform_*/cache/
+OmniCore-SDR-Firmware.sdk/system_wrapper_hw_platform_1/
 # BSP archive output; the (empty) lib/ directory itself must exist for make
 OmniCore-SDR-Firmware.sdk/*_bsp/ps7_cortexa9_0/lib/*
 !OmniCore-SDR-Firmware.sdk/*_bsp/ps7_cortexa9_0/lib/.gitkeep
 *.o
 BOOT.bin
+/build_hop/
 OmniCore-SDR-Firmware.sdk/OmniCore-SDR-no-OS/bootimage/OmniCore-SDR-FSBL.bif
 
 # Release assets are published through GitHub Releases.

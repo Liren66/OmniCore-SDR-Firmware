@@ -6,6 +6,7 @@
 
 | 发布 | FPGA `CH32H417_IP` | SDK 标识 | CH32 桥接 | OmniCore Host |
 |---|---|---|---|---|
+| v2026.12.02 | 1.3（`0x01030001`）+ OC_SYNC_AXI 1.0 + **OC_HOP_ENGINE_AXI 1.1** | `SDK_CMD_1.3_20261202_HOP` | 1.0.1 | 0.6.0 及以上；硬件跳频需 **0.9.0+**（推荐 **0.9.1**） |
 | v2026.11.08 | 1.3（`0x01030001`）+ OC_SYNC_AXI 1.0（`BOOT.bin` 同 v2026.11.07.2） | `SDK_CMD_1.2_20261107_SYNC` | **1.0.1** | 0.6.0 及以上；每次查询 USB-C 电流需 0.7.1 |
 | v2026.11.07.2 | 1.3（`0x01030001`）+ OC_SYNC_AXI 1.0 | `SDK_CMD_1.2_20261107_SYNC` | 1.0.0 | 0.6.0 及以上；多板同步 `och sync` 需 0.7.0 |
 | v2026.11.07.1 | 1.3（`0x01030001`，位流不变） | `SDK_CMD_1.1_20261107_EVTCOUNT` | 1.0.0 | 0.6.0 及以上（0.6.1 读取事件 `count`） |
@@ -14,6 +15,22 @@
 | v2026.10.29 / .1 | 1.1 | `SDK_CMD_1.0_20261026_VCXO` | 无版本号、无 Bootloader | 0.5.x 及以前 |
 
 `BOOT.bin` 与 OmniCore Host 必须按上表配套；CH32 桥接固件对数据内容透明，与 Zynq 固件版本无关。
+
+## v2026.12.02：硬件超宽带高速跳频与默认关闭 FIR（SDK `SDK_CMD_1.3_20261202_HOP`）
+
+更新 FPGA 位流与 Zynq no-OS 应用（`BOOT.bin`）；CH32 桥接固件 1.0.1 不变，`CH32H417_IP` 1.3 与 `OC_SYNC_AXI` 1.0 保持兼容。硬件跳频功能需要 OmniCore Host **0.9.0 及以上**（推荐 **[0.9.1](https://github.com/Liren66/OmniCore-SDR-Host/releases/tag/v0.9.1)**）；不使用跳频时与 v2026.11.08 兼容，且 AD9361 FIR 默认关闭（可通过 `fir_enable=1` 或 `och fir ... on` 按需开启）。
+
+- **FPGA 新增 `OC_HOP_ENGINE_AXI` v1.1**（`0x43C40000`）：直接接管 AD9361 SPI（可选 MUX，默认透传给 PS）与 `CTRL_IN[3:0]` fastlock 信号，在 70 MHz – 6 GHz 范围按样点节拍精确跳频。
+  - **高速与热切换**：单向 RX/TX 支持 `50–100,000 µs`（最高 `20,000` 跳/秒），双向 FDD 支持 `100–100,000 µs`（最高 `10,000` 跳/秒，默认 100 µs 驻留 / 20 µs 保护时间）；支持在运行过程中通过 `CMD_UPDATE_TIMING` 于下一个 `dwell` 边界不停流原子热切换，并通过 `EFF_TIME`/`EFF_HOP` 上报精确生效时刻与跳号。
+  - 仿真 `tb_oc_hop_engine_axi.sv`（A–E 全节）PASS；时序收敛：WNS **+0.207 ns**，WHS **+0.019 ns**。
+- **SDK 改动**：
+  - 新增 `sdr_hop.c/.h` 与系列命令：`hop_begin=`、`hop_ch=`、`hop_raw=`、`hop_seq=`、`hop_commit=`、`hop_cal!`、`hop_dict_read?`、`hop_arm=`、`hop_timing=`/`hop_timing?`、`hop_stop!`、`hop_status?`、`hop_spi_test?`。
+  - `system_info?` 上报 `firmware=SDK_CMD_1.3_20261202_HOP` 与 `hop=1 max_dict=1024 max_seq=8192 hot_timing=1`。
+  - `sdr_fir_boot()` 初始化后默认调用 `ad9361_set_trx_fir_en_dis(phy, 0)` 关闭内部可编程 FIR，保留平坦通带响应并避免高采样率冲突。
+- **板上实测（Windows 11 + USB 3.0 + OmniCore Host 0.9.1）**：
+  - `hw_timestamp_test` 全项 PASS；`och selftest`（`rx_prbs`/`tx_loopback`）PASS；`och bench` 1RX/2RX/1T1R/2T2R-IQ8 61.44 MS/s、1R2T 58 MS/s、2R2T 12-bit 44 MS/s 均 0 错误通过。
+  - `hop_benchmark` 8/8 项全部通过（16 频 UWB FDD 万跳、缓存快装 44 ms、变采样率/变通道掩码、四天线空口隔离、单向 `50 µs` / 20k 跳与双向 FDD 在线热切换、停跳恢复）。
+  - `hop_sweep` 60 秒 100 µs（3,750 遍 / 603,772 跳）与 60 秒 50 µs（7,500 遍 / 1,207,541 跳）长稳压测全程 `RX gaps 0`、`unlocks 0`、`underruns 0`。
 
 ## v2026.11.08：CH32 桥接 1.0.1（EP3 诊断查询）
 

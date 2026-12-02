@@ -68,6 +68,11 @@
         // Time base inputs: external PPS and AD9361 CLK_OUT (40 MHz reference)
         input  wire         pps_ext,
         input  wire         ref_clk_in,
+        // Hop engine interface (adc_clk / dac_clk radio domain)
+        output wire [63:0]  time_now_out,
+        output wire         time_valid_out,
+        output wire         sample_strobe_out,
+        input  wire         hop_tx_blank,
 		// User ports ends
 		// Do not modify the ports beyond this line
 
@@ -163,6 +168,10 @@
 		.dac_data_q1_out(dac_data_q1_out),
 		.pps_ext(pps_ext),
 		.ref_clk_in(ref_clk_in),
+		.time_now_out(time_now_out),
+		.time_valid_out(time_valid_out),
+		.sample_strobe_out(sample_strobe_out),
+		.hop_tx_blank(hop_tx_blank),
 
 		//AXI ports
 		.S_AXI_ACLK(s00_axi_aclk),

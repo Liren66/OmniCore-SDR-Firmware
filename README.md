@@ -20,7 +20,8 @@ Modules, clocks, and interfaces are described in [docs/architecture.md](docs/arc
 
 | Area | Details |
 |---|---|
-| RF | AD9361 2R2T (chip LO range 70 MHz – 6 GHz), sample rate up to 61.44 MS/s; external RX/TX LO (J11/J10), custom FIR, RX DC/IQ tracking correction |
+| RF | AD9361 2R2T (chip LO range 70 MHz – 6 GHz), sample rate up to 61.44 MS/s; external RX/TX LO (J11/J10), programmable FIR (off by default since `v2026.12.02`), RX DC/IQ tracking correction |
+| Frequency hopping | Hardware PL fastlock engine `OC_HOP_ENGINE_AXI` v1.1 (`0x43C40000`) stepping 70 MHz – 6 GHz on sample-exact boundaries: up to 10,000 hops/s in dual-direction FDD (`100–100,000 µs`), up to 20,000 hops/s in single-direction RX/TX (`50–100,000 µs`), with glitch-free live timing hot-switching |
 | Data transfer | USB 3.0; every 16 KiB block has a 16-byte header (sequence number, valid sample count, 64-bit timestamp) and holds a whole number of samples; 12-bit or IQ8 format |
 | Throughput | 1RX, 2RX, 1T1R, and 2T2R IQ8 all at 61.44 MS/s; 1T2R 58.5 MS/s, 2T1R 58 MS/s; 2T2R 12-bit 44 MS/s (the UHSIF bus tops out at about 532 MB/s, shared by RX and TX) |
 | Time and sync | 64-bit sample counter; time set from external PPS (J6) or internal PPS; timed RX and timed TX bursts; exact count of samples lost on overflow; timestamped TX done / late / underflow events |
@@ -31,14 +32,11 @@ Modules, clocks, and interfaces are described in [docs/architecture.md](docs/arc
 
 ## Current release
 
-**[v2026.11.08](https://github.com/Liren66/OmniCore-SDR-Firmware/releases/tag/v2026.11.08)**: CH32 bridge firmware 1.0.1, so `och info` reads the USB-C current every time (needs OmniCore Host 0.7.1); the Zynq `BOOT.bin` is the same as v2026.11.07.2.
-v2026.11.07.2 added **multi-board sync** (FPGA `OC_SYNC_AXI` 1.0, SDK `SDK_CMD_1.2_20261107_SYNC`):
-either a daisy-chained 10 MHz with the master's TRIG for sync when there is no external reference, or a shared 10 MHz + PPS; see [Multi-board sync](docs/multi-board-sync.md). Since v2026.11.07 the Zynq firmware uses **framed USB transfer with hardware timestamps**
-(FPGA `CH32H417_IP` 1.3); the old 16 KiB incrementing start-header mode has been removed. The CH32 bridge firmware is **1.0.1** (EP3 diagnostic query, so `och info` reads the USB-C current every time).
+**[v2026.12.02](https://github.com/Liren66/OmniCore-SDR-Firmware/releases/tag/v2026.12.02)**: Zynq firmware **`SDK_CMD_1.3_20261202_HOP`** with FPGA hardware frequency hopping (**`OC_HOP_ENGINE_AXI` v1.1**: up to 20,000 hops/s single-dir / 10,000 hops/s FDD + glitch-free live timing hot-switching) and the AD9361 programmable FIR switched off by default at boot; CH32 bridge firmware remains **1.0.1** (from [v2026.11.08](https://github.com/Liren66/OmniCore-SDR-Firmware/releases/tag/v2026.11.08)). Companion host release: **[OmniCore Host 0.9.1](https://github.com/Liren66/OmniCore-SDR-Host/releases/tag/v0.9.1)** (hardware hopping requires 0.9.0+).
 
 | Component | Version | OmniCore Host required |
 |---|---|---|
-| Zynq `BOOT.bin` | v2026.11.07.2 (IP 1.3 + OC_SYNC_AXI 1.0) | **0.6.0 or later**; event `count` needs 0.6.1, multi-board sync needs 0.7.0 |
+| Zynq `BOOT.bin` | v2026.12.02 (`CH32H417_IP` 1.3 + `OC_SYNC_AXI` 1.0 + `OC_HOP_ENGINE_AXI` 1.1) | **0.6.0 or later**; hardware hopping (`och_hop_*`, `hop_sweep`, `hop_benchmark`) needs **0.9.0+** (0.9.1 recommended) |
 | CH32 bridge | 1.0.1 | USB update needs 0.5.0 or later; reading USB-C current on every query needs 0.7.1 |
 
 If you need the old behavior (OCH 0.5.x), use v2026.11.03. Past releases and their matching versions are in the [changelog](docs/changelog.md).

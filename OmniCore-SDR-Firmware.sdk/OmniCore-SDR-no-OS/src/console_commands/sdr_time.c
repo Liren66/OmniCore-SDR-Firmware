@@ -17,6 +17,7 @@
  */
 #include "sdr_time.h"
 #include "sdr_sync.h"
+#include "sdr_hop.h"
 #include "sdr_runtime.h"
 #include "console.h"
 #include "ad9361_api.h"
@@ -59,6 +60,13 @@ static const char *u64s(uint64_t v, char *buf)
 static uint32_t current_rate(void)
 {
     uint32_t rate = 0;
+    if (sdr_hop_spi_owned_by_pl()) {
+        if (valid_rate)
+            return valid_rate;
+        if (ad9361_phy && ad9361_phy->clks[RX_SAMPL_CLK])
+            return ad9361_phy->clks[RX_SAMPL_CLK]->rate;
+        return 0;
+    }
     if (!ad9361_phy || ad9361_get_rx_sampling_freq(ad9361_phy, &rate) < 0)
         return 0;
     return rate;

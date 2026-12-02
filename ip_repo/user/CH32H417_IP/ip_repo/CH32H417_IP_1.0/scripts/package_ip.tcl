@@ -18,8 +18,8 @@ ipx::merge_project_changes files $core
 ipx::merge_project_changes hdl_parameters $core
 ipx::merge_project_changes ports $core
 
-# Plain data ports: no inferred interfaces for the PPS and reference inputs.
-foreach p {pps_ext ref_clk_in} {
+# Plain data ports: no inferred interfaces for the PPS, reference and hop ports.
+foreach p {pps_ext ref_clk_in time_now_out time_valid_out sample_strobe_out hop_tx_blank} {
     foreach bi [ipx::get_bus_interfaces -quiet -of_objects $core] {
         foreach pm [ipx::get_port_maps -quiet -of_objects $bi] {
             if {[get_property physical_name $pm] eq $p} {

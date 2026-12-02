@@ -138,6 +138,26 @@ ticks 是十进制 64 位无符号整数，1 tick = 1 个样点。详见 [hw-tim
 
 收到 SYNC 沿时输出 `EVT tseq=<n> type=sync_in src=sync count=<累计> new=<新增> interval=<周期数>`，最多每 250 ms 一行。详见 [multi-board-sync.md](multi-board-sync.md)。
 
+### 万跳高速全双工跳频（1.3 新增）
+
+需要 FPGA 带 `OC_HOP_ENGINE_AXI` v1.1（`system_info?` 中包含 `hop=1 max_dict=1024 max_seq=8192 hot_timing=1`）。用于 70 MHz – 6 GHz 超宽带同节拍硬件跳频：单向 RX/TX 驻留时间 `50–100,000 µs`（最高 `20,000 hops/s`），双向 FDD 驻留时间 `100–100,000 µs`（最高 `10,000 hops/s`），支持不断流在线原子热切换：
+
+| 命令 | 说明 |
+|---|---|
+| `hop_begin=<tok>,<rx_n>,<tx_n>,<seq_n>` | 开启跳频表传输事务（`rx_n/tx_n <= 1024`，`seq_n <= 8192`） |
+| `hop_ch=<tok>,<dir>,<idx>,<freq_hz>,<g_or_att>` | 上传通道参数：`dir=0`（RX 增益整数 dB）、`dir=1`（TX 衰减 m dB） |
+| `hop_raw=<tok>,<dir>,<idx>,<64hex>` | 上传已校准的 32 字节 PL 字典原始记录（可选，配合缓存快速重载） |
+| `hop_seq=<tok>,<off>,<r:t:dwell:fl>,...` | 上传循环跳频序列条目（单行不超过 110 字符） |
+| `hop_commit=<tok>,<crc32>` | 校验整表 CRC32 并提交事务 |
+| `hop_cal!` | 构建统一多频段 MGC 增益表、执行 AD9361 VCO/60 MHz 锚点 TX Quad 校准并写入 PL BRAM |
+| `hop_dict_read? <dir> <idx>` | 读回校准后的 32 字节 BRAM 原始记录用于上位机缓存 |
+| `hop_arm=<now\|ticks> <dwell> <guard> <flags> [spi_div]` | 将 SPI MUX 与 `CTRL_IN[3:0]` 交由 PL 接管，并在指定样点时刻同步启动 |
+| `hop_timing=<dwell_ticks> [guard_ticks]` | 不断流在线热切换下个跳频边界的驻留与保护时间，并返回生效时刻 `eff_time` 与跳号 `eff_hop` |
+| `hop_timing?` | 查询当前已锁存与待生效（`pending`）的跳频驻留/保护时间节拍 |
+| `hop_stop!` | 停止硬件跳频，释放 SPI MUX 回 PS，并恢复跳频前的 RF/增益/Fastlock 配置 |
+| `hop_status?` | 查询运行态、`rx_lock`/`tx_lock`、`completed_hops`、underrun/unlock 计数与最大锁定时间（10 ns） |
+| `hop_spi_test? [div]` | 切换 PL SPI 主机验证读取 AD9361 芯片 ID（`0x037 == 0x0A`）后立即归还 |
+
 ### 参考时钟、PPS 与板级
 
 | 命令 | 说明 |

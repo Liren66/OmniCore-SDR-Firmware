@@ -68,6 +68,7 @@ module tb;
         .dac_enable_i0(1'b1), .dac_enable_q0(1'b1), .dac_enable_i1(1'b1), .dac_enable_q1(1'b1),
         .dac_data_i0_out(do_i0), .dac_data_q0_out(do_q0), .dac_data_i1_out(do_i1), .dac_data_q1_out(do_q1),
         .pps_ext(pps_ext), .ref_clk_in(ref_clk),
+        .time_now_out(), .time_valid_out(), .sample_strobe_out(), .hop_tx_blank(1'b0),
         .s00_axi_aclk(axi_clk), .s00_axi_aresetn(resetn),
         .s00_axi_awaddr(awaddr), .s00_axi_awprot(3'b0), .s00_axi_awvalid(awvalid), .s00_axi_awready(awready),
         .s00_axi_wdata(wdata), .s00_axi_wstrb(4'hF), .s00_axi_wvalid(wvalid), .s00_axi_wready(wready),

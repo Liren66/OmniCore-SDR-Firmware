@@ -75,6 +75,10 @@
 
         input  wire         pps_ext,
         input  wire         ref_clk_in,
+        output wire [63:0]  time_now_out,
+        output wire         time_valid_out,
+        output wire         sample_strobe_out,
+        input  wire         hop_tx_blank,
 
 		input wire  S_AXI_ACLK,
 		input wire  S_AXI_ARESETN,
@@ -213,6 +217,10 @@
 	wire [63:0] time_now;
 	wire time_valid;
 	wire time_busy;
+	wire sample_strobe = adc_valid_0 | adc_valid_1;
+	assign time_now_out      = time_now;
+	assign time_valid_out    = time_valid;
+	assign sample_strobe_out = sample_strobe;
 	wire [63:0] snap_now, snap_pps;
 	wire [31:0] snap_pps_count;
 	wire [7:0] snap_flags;
@@ -222,7 +230,7 @@
 		.cmd_value({r_tset_hi, r_tset_lo}), .cmd_busy(time_busy),
 		.snap_now(snap_now), .snap_pps(snap_pps), .snap_pps_count(snap_pps_count),
 		.snap_flags(snap_flags),
-		.clk(adc_clk), .strobe(adc_valid_0 | adc_valid_1), .pps_ext(pps_ext),
+		.clk(adc_clk), .strobe(sample_strobe), .pps_ext(pps_ext),
 		.ref_clk(ref_clk_in), .time_now(time_now), .time_valid(time_valid)
 	);
 
@@ -234,6 +242,11 @@
 	wire evt_empty;
 	wire [95:0] evt_word;
 	wire [15:0] frame_status;
+	wire [15:0] fsm_dac_i0, fsm_dac_q0, fsm_dac_i1, fsm_dac_q1;
+	assign dac_data_i0_out = hop_tx_blank ? 16'd0 : fsm_dac_i0;
+	assign dac_data_q0_out = hop_tx_blank ? 16'd0 : fsm_dac_q0;
+	assign dac_data_i1_out = hop_tx_blank ? 16'd0 : fsm_dac_i1;
+	assign dac_data_q1_out = hop_tx_blank ? 16'd0 : fsm_dac_q1;
     CH32H417_Fsm CH32H417_Fsm_inst(
 		.ctrl_clk(S_AXI_ACLK),
 		.ctrl_resetn(S_AXI_ARESETN),
@@ -266,10 +279,10 @@
         .dac_valid_1(dac_valid_1),
         .dac_enable_0(dac_enable_0),
         .dac_enable_1(dac_enable_1),
-        .dac_data_i0_out(dac_data_i0_out),
-        .dac_data_q0_out(dac_data_q0_out),
-        .dac_data_i1_out(dac_data_i1_out),
-        .dac_data_q1_out(dac_data_q1_out),
+        .dac_data_i0_out(fsm_dac_i0),
+        .dac_data_q0_out(fsm_dac_q0),
+        .dac_data_i1_out(fsm_dac_i1),
+        .dac_data_q1_out(fsm_dac_q1),
 		.CH32H417_CTRL_REG0(slv_reg0),
 		.CH32H417_CTRL_REG1(slv_reg1),
 		.CH32H417_STATUS_REG0(status0),

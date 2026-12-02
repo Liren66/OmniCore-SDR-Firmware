@@ -8,6 +8,7 @@
 #include "sdr_iq_format.h"
 #include "sdr_time.h"
 #include "sdr_sync.h"
+#include "sdr_hop.h"
 #include "sdr_runtime.h"
 #include "sdr_fir.h"
 #include "sdr_correction.h"
@@ -137,7 +138,7 @@ int sdr_stop_tx(void)
     int rc = sdr_set_tx_gate(0), r;
     unsigned c;
     sdr_state.tx_enabled = 0;
-    if (ad9361_phy) {
+    if (ad9361_phy && !sdr_hop_spi_owned_by_pl()) {
         for (c = 0; c < 2; ++c) {
             if (ad9361_set_tx_attenuation(ad9361_phy, c, 89750) < 0) {
                 rc = -1;
@@ -218,6 +219,7 @@ int sdr_rf_boot(void)
     CH32H417_IP_mWriteReg(bridge.BaseAddress, CH32H417_IP_CTRL0,
                           retained.AppliedConfig &
                               ~(CH32H417_IP_RX_EN | CH32H417_IP_TX_EN | CH32H417_IP_TX_RUN));
+    sdr_hop_init();
     board_rf_reset();
     /* Stop retained RF/PL state before any fallible peripheral init. GPIO is
      * initialized by main. Only cold startup defaults the reference source. */
@@ -261,6 +263,7 @@ int sdr_control_init(void)
     sdr_iq_format_init(&bridge);
     sdr_time_init(&bridge);
     sdr_sync_init();
+    sdr_hop_init();
     rc = CH32H417_IrqSetupStandalone(&irq, &bridge);
     if (rc) {
         sdr_state.bridge_ready = 0;
@@ -372,6 +375,10 @@ int sdr_guard(const char *name)
         sdr_command_error("rf_not_initialized use=rf_reinit!", sdr_state.rf_error);
         return 0;
     }
+    if (sdr_hop_spi_owned_by_pl()) {
+        sdr_command_error("hop_active_stop_first", -1);
+        return 0;
+    }
     if ((strstr(name, "_samp_freq=") || strstr(name, "_fir_en=")) &&
         (sdr_state.tx_enabled || sdr_state.usb_rx || sdr_state.usb_tx)) {
         sdr_command_error("busy stop_tx_and_usb_before_clock_or_fir_change", -1);
@@ -419,8 +426,13 @@ void sdr_print_usb_status(void)
     uint32_t r = 0, t = 0;
     CH32H417_IP_GetStatus(&bridge, &s);
     if (sdr_state.rf_ready) {
-        ad9361_get_rx_sampling_freq(ad9361_phy, &r);
-        ad9361_get_tx_sampling_freq(ad9361_phy, &t);
+        if (sdr_hop_spi_owned_by_pl() && ad9361_phy) {
+            r = ad9361_phy->clks[RX_SAMPL_CLK] ? ad9361_phy->clks[RX_SAMPL_CLK]->rate : 0;
+            t = ad9361_phy->clks[TX_SAMPL_CLK] ? ad9361_phy->clks[TX_SAMPL_CLK]->rate : 0;
+        } else {
+            ad9361_get_rx_sampling_freq(ad9361_phy, &r);
+            ad9361_get_tx_sampling_freq(ad9361_phy, &t);
+        }
     }
     console_print("usb_status=0x%08x 0x%08x\n", (unsigned)s.Status0, (unsigned)s.Status1);
     console_print("errors=0x%02x cfg_error=%u irq=%u cfg_busy=%u clear_busy=%u\n",
@@ -446,7 +458,7 @@ void sdr_print_usb_status(void)
 void sdr_print_system_info(void)
 {
     console_print(
-        "system_info board=OmniCore_SDR chip=AD9361 firmware=SDK_CMD_1.2_20261107_SYNC protocol=1.0 fpga=CH32H417_IP_0x%08lx channels_rx=2 channels_tx=2 sources=0:DDS,1:USB\n",
+        "system_info board=OmniCore_SDR chip=AD9361 firmware=SDK_CMD_1.3_20261202_HOP protocol=1.0 fpga=CH32H417_IP_0x%08lx channels_rx=2 channels_tx=2 sources=0:DDS,1:USB\n",
         (unsigned long)CH32H417_IP_Version(&bridge));
     console_print(
         "capabilities channel=1 tx_gate=1 usb=1 clock_chain=1 supported_fir_ids=0 fir_upload=1 clock_config=1 rx_correction=1 adf4002=1 ref_source=1 external_lo=1 rf_reinit=1 digital_self_test=1 events=1 overflow_policy=framed_gap_event clock_ref_source=adf4002_10MHz_discipline lock_readback=0 pps_monitor=%u pps_adjustment=1 vcxo=1\n",
@@ -456,6 +468,7 @@ void sdr_print_system_info(void)
                   sdr_time_capable(), sdr_time_capable(), sdr_time_capable(), sdr_time_capable(),
                   sdr_time_capable(), (unsigned long)CH32H417_IP_Version(&bridge));
     sdr_sync_print_capabilities();
+    sdr_hop_print_capabilities();
     console_print("rf_capabilities rssi=1 console_baud=%lu console_rx=%s\n",
                   (unsigned long)CONSOLE_BAUD_RATE, console_rx_irq_active() ? "irq" : "polled");
     console_print("board_capabilities board_rgb=%u fan_control=%u core_temp=1\n",
@@ -600,7 +613,11 @@ int sdr_set_tx_enabled(unsigned on)
     if (!sdr_state.rf_ready || !sdr_state.digital_ready || !sdr_state.tx_mask) {
         return sdr_command_error("tx_not_configured", -1);
     }
-    if (ad9361_get_tx_sampling_freq(ad9361_phy, &rate) < 0 || !rate) {
+    if (sdr_hop_spi_owned_by_pl()) {
+        rate = ad9361_phy && ad9361_phy->clks[TX_SAMPL_CLK] ? ad9361_phy->clks[TX_SAMPL_CLK]->rate : 0;
+        if (!rate)
+            return sdr_command_error("tx_clock_invalid", -1);
+    } else if (ad9361_get_tx_sampling_freq(ad9361_phy, &rate) < 0 || !rate) {
         return sdr_command_error("tx_clock_invalid", -1);
     }
     if (!sdr_state.tx_source) {
@@ -624,12 +641,14 @@ int sdr_set_tx_enabled(unsigned on)
             return sdr_command_error("tx_gate_readback", -1);
         }
     }
-    for (c = 0; c < 2; ++c) {
-        if (ad9361_set_tx_attenuation(ad9361_phy, c,
-                                      (sdr_state.tx_mask & (1U << c)) ? sdr_state.attenuation[c]
-                                                                      : 89750) < 0) {
-            sdr_stop_tx();
-            return sdr_command_error("tx_attenuation", -1);
+    if (!sdr_hop_spi_owned_by_pl()) {
+        for (c = 0; c < 2; ++c) {
+            if (ad9361_set_tx_attenuation(ad9361_phy, c,
+                                          (sdr_state.tx_mask & (1U << c)) ? sdr_state.attenuation[c]
+                                                                          : 89750) < 0) {
+                sdr_stop_tx();
+                return sdr_command_error("tx_attenuation", -1);
+            }
         }
     }
     if (sdr_state.tx_source) {

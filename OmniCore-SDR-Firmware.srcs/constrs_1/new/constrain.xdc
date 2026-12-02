@@ -308,3 +308,18 @@ set_max_delay -datapath_only 10.000 -from $sync40_domain -to $ps_domain
 set_max_delay -datapath_only 10.000 -from $ps_domain -to $sync40_domain
 # Loopback TRIG level -> time base PPS synchroniser (radio clock).
 set_max_delay -datapath_only 10.000 -from $sync40_domain -to $ad9361_domain
+
+# ----------------------------------------------------------------------
+# OC_HOP_ENGINE_AXI: AD9361 Fastlock pins & PLL lock detect (PL_IO.SchDoc)
+# Bank 13 and Bank 34 keep LVCMOS25 matching the existing ports in each bank.
+# ----------------------------------------------------------------------
+set_property PACKAGE_PIN T10 [get_ports {AD9361_CTRL_IN[0]}]
+set_property PACKAGE_PIN Y12 [get_ports {AD9361_CTRL_IN[1]}]
+set_property PACKAGE_PIN Y13 [get_ports {AD9361_CTRL_IN[2]}]
+set_property PACKAGE_PIN V11 [get_ports {AD9361_CTRL_IN[3]}]
+set_property PACKAGE_PIN V13 [get_ports AD9361_RX_LOCK]
+set_property PACKAGE_PIN U13 [get_ports AD9361_TX_LOCK]
+set_property IOSTANDARD LVCMOS25 [get_ports {AD9361_CTRL_IN[*] AD9361_RX_LOCK AD9361_TX_LOCK}]
+set_property SLEW FAST [get_ports {AD9361_CTRL_IN[*]}]
+# ochop_afifo distributed RAM CDC path (s_axi_aclk -> radio_clk)
+set_max_delay -datapath_only 8.000 -from [get_cells -hierarchical -filter {NAME =~ */OC_HOP_ENGINE_AXI_0/*/u_desc_fifo/mem_reg*}]

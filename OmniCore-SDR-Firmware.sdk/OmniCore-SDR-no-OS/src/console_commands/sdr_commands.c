@@ -2,6 +2,7 @@
 #include "sdr_iq_format.h"
 #include "sdr_time.h"
 #include "sdr_sync.h"
+#include "sdr_hop.h"
 #include "sdr_runtime.h"
 #include "sdr_fir.h"
 #include "sdr_clock.h"
@@ -164,6 +165,7 @@ void sdr_commands_help(void)
         "rx_lo_source/tx_lo_source 0=internal 1=external; external frequency is nominal, actual input must be 2x RF LO; signal presence unverified.\n");
     sdr_time_help();
     sdr_sync_help();
+    sdr_hop_help();
 }
 
 int sdr_commands_execute(const char *input)
@@ -175,6 +177,11 @@ int sdr_commands_execute(const char *input)
     char count;
     int result;
 
+    /* Hop engine commands (must precede SPI-touching handlers so hop_stop! always works). */
+    result = sdr_hop_execute(line);
+    if (result) {
+        return result;
+    }
     /* 分段上传命令必须走事务校验，不能按普通参数命令执行。 */
     result = sdr_fir_execute(line);
     if (result) {

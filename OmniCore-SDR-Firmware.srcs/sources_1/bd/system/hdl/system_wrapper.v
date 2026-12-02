@@ -1,7 +1,7 @@
 //Copyright 1986-2018 Xilinx, Inc. All Rights Reserved.
 //--------------------------------------------------------------------------------
 //Tool Version: Vivado v.2018.3 (win64) Build 2405991 Thu Dec  6 23:38:27 MST 2018
-//Date        : Sat Nov  7 22:28:59 2026
+//Date        : Wed Dec  2 17:59:56 2026
 //Host        : HZZ_LAP running 64-bit major release  (build 9200)
 //Command     : generate_target system_wrapper.bd
 //Design      : system_wrapper
@@ -11,8 +11,11 @@
 
 module system_wrapper
    (AD9361_CLK_OUT,
+    AD9361_CTRL_IN,
     AD9361_RESET,
+    AD9361_RX_LOCK,
     AD9361_SYNC,
+    AD9361_TX_LOCK,
     CH32H417_AE_n_0,
     CH32H417_AF_n_0,
     CH32H417_CLK_0,
@@ -76,8 +79,11 @@ module system_wrapper
     up_enable,
     up_txnrx);
   input AD9361_CLK_OUT;
+  output [3:0]AD9361_CTRL_IN;
   output [0:0]AD9361_RESET;
+  input AD9361_RX_LOCK;
   input AD9361_SYNC;
+  input AD9361_TX_LOCK;
   output CH32H417_AE_n_0;
   output CH32H417_AF_n_0;
   input CH32H417_CLK_0;
@@ -142,8 +148,11 @@ module system_wrapper
   input up_txnrx;
 
   wire AD9361_CLK_OUT;
+  wire [3:0]AD9361_CTRL_IN;
   wire [0:0]AD9361_RESET;
+  wire AD9361_RX_LOCK;
   wire AD9361_SYNC;
+  wire AD9361_TX_LOCK;
   wire CH32H417_AE_n_0;
   wire CH32H417_AF_n_0;
   wire CH32H417_CLK_0;
@@ -209,8 +218,11 @@ module system_wrapper
 
   system system_i
        (.AD9361_CLK_OUT(AD9361_CLK_OUT),
+        .AD9361_CTRL_IN(AD9361_CTRL_IN),
         .AD9361_RESET(AD9361_RESET),
+        .AD9361_RX_LOCK(AD9361_RX_LOCK),
         .AD9361_SYNC(AD9361_SYNC),
+        .AD9361_TX_LOCK(AD9361_TX_LOCK),
         .CH32H417_AE_n_0(CH32H417_AE_n_0),
         .CH32H417_AF_n_0(CH32H417_AF_n_0),
         .CH32H417_CLK_0(CH32H417_CLK_0),
