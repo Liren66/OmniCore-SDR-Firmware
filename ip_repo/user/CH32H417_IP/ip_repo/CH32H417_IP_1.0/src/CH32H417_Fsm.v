@@ -79,7 +79,14 @@ module CH32H417_Fsm (
     output wire [95:0] evt_word,
     output wire [15:0] frame_status,   // ctrl_clk, independently synchronized bits
     input  wire [4:0]  tx_idelay_tap,
-    input  wire        tx_idelay_ld
+    input  wire [37:0] tx_idelay_ld_vec,
+    input  wire        train_tx_en,
+    input  wire        train_rx_en,
+    input  wire        train_clr_tog,
+    output wire [31:0] train_err_mask_out,
+    output wire [15:0] train_blk_cnt_out,
+    output wire [15:0] train_hdr_err_cnt_out,
+    output wire [31:0] train_word_err_out
 );
     // Samples per 16368-byte payload and 96-bit groups per block.
     localparam [12:0] FR_S_SINGLE = 13'd5456;
@@ -107,6 +114,16 @@ module CH32H417_Fsm (
         input [31:0] x;
         begin
             swap32 = {x[7:0],x[15:8],x[23:16],x[31:24]};
+        end
+    endfunction
+    localparam [31:0] TRAIN_PRBS_SEED = 32'h5A3C_A5C3;
+    function [31:0] xorshift32;
+        input [31:0] s;
+        reg [31:0] x;
+        begin
+            x = s ^ {s[18:0], 13'd0};
+            x = x ^ {17'd0, x[31:17]};
+            xorshift32 = x ^ {x[26:0], 5'd0};
         end
     endfunction
 
@@ -408,11 +425,22 @@ module CH32H417_Fsm (
         adc_time_pipe <= time_now;      // time of the sample in this stage
         adc_tvalid_pipe <= time_valid;
     end
+    // Suppress ADC capture during RX PRBS-32 link check so no spurious EV_RX_OVERFLOW occurs.
+    (* ASYNC_REG = "TRUE", SHREG_EXTRACT = "NO" *) reg train_rx_en_a_meta, train_rx_en_a;
+    always @(posedge adc_clk or negedge adc_resetn) begin
+        if (!adc_resetn) begin
+            train_rx_en_a_meta <= 1'b0;
+            train_rx_en_a      <= 1'b0;
+        end else begin
+            train_rx_en_a_meta <= train_rx_en;
+            train_rx_en_a      <= train_rx_en_a_meta;
+        end
+    end
     always @(posedge adc_clk or negedge rx_a_guard) begin
         if (!rx_a_guard) begin
             adc_valid_pipe <= 1'b0;
         end else begin
-            adc_valid_pipe <= rx_adc_ready && adc_need;
+            adc_valid_pipe <= !train_rx_en_a && rx_adc_ready && adc_need;
         end
     end
 
@@ -829,7 +857,7 @@ module CH32H417_Fsm (
                 .C(ctrl_clk),
                 .CE(1'b0),
                 .INC(1'b0),
-                .LD(tx_idelay_ld),
+                .LD(tx_idelay_ld_vec[gi]),
                 .LDPIPEEN(1'b0),
                 .REGRST(1'b0),
                 .CINVCTRL(1'b0),
@@ -855,7 +883,7 @@ module CH32H417_Fsm (
                 .C(ctrl_clk),
                 .CE(1'b0),
                 .INC(1'b0),
-                .LD(tx_idelay_ld),
+                .LD(tx_idelay_ld_vec[32 + gi]),
                 .LDPIPEEN(1'b0),
                 .REGRST(1'b0),
                 .CINVCTRL(1'b0),
@@ -1047,12 +1075,34 @@ module CH32H417_Fsm (
                 tx_post_wait <= tx_post_wait - 2'd1;
         end
     end
+    // UHSIF PRBS-32 training CDC (ctrl_clk -> CH32H417_CLK)
+    (* ASYNC_REG = "TRUE", SHREG_EXTRACT = "NO" *) reg train_tx_en_meta, train_tx_en_u;
+    (* ASYNC_REG = "TRUE", SHREG_EXTRACT = "NO" *) reg train_rx_en_meta, train_rx_en_u;
+    (* ASYNC_REG = "TRUE", SHREG_EXTRACT = "NO" *) reg train_clr_meta, train_clr_sync;
+    reg train_tx_en_u_d1, train_rx_en_u_d1, train_clr_prev;
+    always @(posedge CH32H417_CLK or negedge usb_resetn) begin
+        if (!usb_resetn) begin
+            train_tx_en_meta <= 1'b0; train_tx_en_u <= 1'b0; train_tx_en_u_d1 <= 1'b0;
+            train_rx_en_meta <= 1'b0; train_rx_en_u <= 1'b0; train_rx_en_u_d1 <= 1'b0;
+            train_clr_meta <= 1'b0; train_clr_sync <= 1'b0; train_clr_prev <= 1'b0;
+        end else begin
+            train_tx_en_meta <= train_tx_en; train_tx_en_u <= train_tx_en_meta; train_tx_en_u_d1 <= train_tx_en_u;
+            train_rx_en_meta <= train_rx_en; train_rx_en_u <= train_rx_en_meta; train_rx_en_u_d1 <= train_rx_en_u;
+            train_clr_meta <= train_clr_tog; train_clr_sync <= train_clr_meta; train_clr_prev <= train_clr_sync;
+        end
+    end
+    wire train_clr_pulse = (train_clr_sync != train_clr_prev) ||
+                           (train_tx_en_u && !train_tx_en_u_d1) ||
+                           (train_rx_en_u && !train_rx_en_u_d1);
+
     // A read needs one complete block (header tag + all groups);
     // a write also needs room in the TX header FIFO.
+    // In training mode the TX sink absorbs blocks at line rate without touching DAC FIFOs,
+    // and the RX source supplies deterministic PRBS-32 blocks without touching ADC FIFOs.
     wire rx_space_f = !rtag_empty && rx_valid && rx_has_block_r;
-    wire rx_space_sel = rx_space_f;
+    wire rx_space_sel = train_rx_en_u ? 1'b1 : rx_space_f;
     wire wtag_full;
-    wire tx_space_sel = tx_space_r && !wtag_full && (tx_post_wait == 2'd0);
+    wire tx_space_sel = (train_tx_en_u ? 1'b1 : (tx_space_r && !wtag_full)) && (tx_post_wait == 2'd0);
     (* IOB = "TRUE" *) reg rdne_out, wrnf_out;
     (* IOB = "FALSE", KEEP = "TRUE", DONT_TOUCH = "TRUE" *) reg rdne_shadow, wrnf_shadow;
     wire rdne_next = rx_usb_ready && (CH32H417_RD_n ?
@@ -1073,20 +1123,44 @@ module CH32H417_Fsm (
     // Words 0..3 of each transaction are the header, 4..4095 the payload.
     // The source advances one cycle before the output register launches it.
     wire rx_window_f = read_bus && rx_usb_ready && rd_cycle >= 5 && rd_cycle < 4097;
-    wire rx_take = rx_window_f && rx_admitted && rx_valid;
+    wire rx_take = rx_window_f && rx_admitted && (train_rx_en_u ? 1'b1 : rx_valid);
     reg wr_cycle_pl;
     wire tx_take = tx_window && ((wr_cycle == 0) ? tx_space_sel : tx_admitted);
     wire tx_take_pl = write_bus && tx_usb_ready && tx_admitted && wr_cycle_pl;
-    assign rx_pop = rx_take && (rx_phase == last_phase);
-    assign tx_push = tx_take_pl && (tx_phase == last_phase) && !tx_full;
+    assign rx_pop = !train_rx_en_u && rx_take && (rx_phase == last_phase);
+    assign tx_push = !train_tx_en_u && tx_take_pl && (tx_phase == last_phase) && !tx_full;
     reg [127:0] rx_hdr;
+    reg [15:0]  rx_train_seq;
+    reg [127:0] rx_train_hdr;
+    reg [31:0]  rx_train_prbs;
+    wire [127:0] rx_hdr_eff = train_rx_en_u ? rx_train_hdr : rx_hdr;
     wire rx_hdr_slot = (rd_cycle >= 1) && (rd_cycle <= 4);
-    wire [31:0] rx_hdr_word = (rd_cycle[2:0] == 3'd1) ? rx_hdr[31:0] :
-                              (rd_cycle[2:0] == 3'd2) ? rx_hdr[63:32] :
-                              (rd_cycle[2:0] == 3'd3) ? rx_hdr[95:64] : rx_hdr[127:96];
-    assign rtag_ren = !CH32H417_RD_n && (rd_cycle == 0) && read_bus &&
+    wire [31:0] rx_hdr_word = (rd_cycle[2:0] == 3'd1) ? rx_hdr_eff[31:0] :
+                              (rd_cycle[2:0] == 3'd2) ? rx_hdr_eff[63:32] :
+                              (rd_cycle[2:0] == 3'd3) ? rx_hdr_eff[95:64] : rx_hdr_eff[127:96];
+    assign rtag_ren = !train_rx_en_u && !CH32H417_RD_n && (rd_cycle == 0) && read_bus &&
                       rx_usb_ready && rx_space_f;
     always @(posedge CH32H417_CLK) if (rtag_ren) rx_hdr <= rtag_rdata;
+    always @(posedge CH32H417_CLK or negedge usb_resetn) begin
+        if (!usb_resetn) begin
+            rx_train_seq  <= 16'd0;
+            rx_train_hdr  <= 128'd0;
+            rx_train_prbs <= TRAIN_PRBS_SEED;
+        end else if (train_clr_pulse || !train_rx_en_u || !rx_usb_ready) begin
+            rx_train_seq  <= 16'd0;
+            rx_train_hdr  <= 128'd0;
+            rx_train_prbs <= TRAIN_PRBS_SEED;
+        end else begin
+            if (!CH32H417_RD_n && (rd_cycle == 13'd0) && read_bus && rx_space_sel) begin
+                rx_train_hdr <= {64'd0, rx_train_seq, 3'b000, FR_S_DUAL, 16'h4F43, 8'h00,
+                                 hdr_check({16'h4F43, 8'h00}, {64'd0, rx_train_seq, 3'b000, FR_S_DUAL})};
+                rx_train_seq  <= rx_train_seq + 16'd1;
+                rx_train_prbs <= TRAIN_PRBS_SEED;
+            end else if (rx_take) begin
+                rx_train_prbs <= xorshift32(rx_train_prbs);
+            end
+        end
+    end
     // TX header capture (raw little-endian bus words) and validation.
     reg [127:0] tx_hdr;
     reg tx_hdr_ok;
@@ -1095,10 +1169,49 @@ module CH32H417_Fsm (
         tx_hdr_ok <= (tx_hdr[31:16] == 16'h4F43) &&
                      (tx_hdr[7:0] == hdr_check(tx_hdr[31:8], tx_hdr[127:32]));
     end
+    // Hardware PRBS-32 TX checker on raw CH32H417_DATA[31:0] pins (1:1 pin bitmask).
+    reg [31:0] tx_train_prbs;
+    reg [31:0] train_err_mask_r, train_word_err_r;
+    reg [15:0] train_blk_cnt_r, train_hdr_err_cnt_r;
+    wire [31:0] tx_train_diff = tx_pin_data ^ tx_train_prbs;
+    always @(posedge CH32H417_CLK or negedge usb_resetn) begin
+        if (!usb_resetn) begin
+            tx_train_prbs       <= TRAIN_PRBS_SEED;
+            train_err_mask_r    <= 32'd0;
+            train_blk_cnt_r     <= 16'd0;
+            train_hdr_err_cnt_r <= 16'd0;
+            train_word_err_r    <= 32'd0;
+        end else if (train_clr_pulse) begin
+            tx_train_prbs       <= TRAIN_PRBS_SEED;
+            train_err_mask_r    <= 32'd0;
+            train_blk_cnt_r     <= 16'd0;
+            train_hdr_err_cnt_r <= 16'd0;
+            train_word_err_r    <= 32'd0;
+        end else begin
+            if (tx_pin_wr_n || !train_tx_en_u) begin
+                tx_train_prbs <= TRAIN_PRBS_SEED;
+            end else if (tx_take_pl) begin
+                tx_train_prbs <= xorshift32(tx_train_prbs);
+            end
+            if (train_tx_en_u) begin
+                if (tx_take && (wr_cycle == 13'd5)) begin
+                    if (train_blk_cnt_r != 16'hFFFF)
+                        train_blk_cnt_r <= train_blk_cnt_r + 16'd1;
+                    if (!tx_hdr_ok && (train_hdr_err_cnt_r != 16'hFFFF))
+                        train_hdr_err_cnt_r <= train_hdr_err_cnt_r + 16'd1;
+                end
+                if (tx_take_pl && (|tx_train_diff)) begin
+                    train_err_mask_r <= train_err_mask_r | tx_train_diff;
+                    if (train_word_err_r != 32'hFFFF_FFFF)
+                        train_word_err_r <= train_word_err_r + 32'd1;
+                end
+            end
+        end
+    end
     // Push the tag as soon as the header is validated (word 5), not at the end
     // of the block: the payload arrives ~3x faster than the DAC consumes it,
     // so playback may start while the rest of the block is still written.
-    wire wtag_wen = tx_take && (wr_cycle == 13'd5);
+    wire wtag_wen = !train_tx_en_u && tx_take && (wr_cycle == 13'd5);
     wire [47:0] rx_iq8_frame = (rx_phase == 0) ? rx_dout[95:48] : rx_dout[47:0];
     wire [31:0] rx_word = iq8_active_u ?
         {rx_iq8_frame[47:40],rx_iq8_frame[35:28],rx_iq8_frame[23:16],rx_iq8_frame[11:4]} :
@@ -1114,9 +1227,12 @@ module CH32H417_Fsm (
     // This probe is an equal-value shadow, not an electrical readback of the pad.
     (* IOB = "FALSE", KEEP = "TRUE", DONT_TOUCH = "TRUE", MARK_DEBUG = "TRUE" *)
     reg [31:0] dbg_usb_rx_word;
+    wire [31:0] rx_pin_next = rx_hdr_slot ? rx_hdr_word :
+                              (train_rx_en_u ? rx_train_prbs :
+                               (rx_valid ? swap32(rx_word) : 32'd0));
     always @(posedge CH32H417_CLK) begin
-        rx_pin_word <= rx_hdr_slot ? rx_hdr_word : (rx_valid ? swap32(rx_word) : 32'd0);
-        dbg_usb_rx_word <= rx_hdr_slot ? rx_hdr_word : (rx_valid ? swap32(rx_word) : 32'd0);
+        rx_pin_word <= rx_pin_next;
+        dbg_usb_rx_word <= rx_pin_next;
     end
     always @(posedge CH32H417_CLK or negedge rx_u_guard) begin
         if (!rx_u_guard) begin
@@ -1536,8 +1652,8 @@ module CH32H417_Fsm (
         (!tx_pin_wr_n && wr_cycle>=4096) ||
         (!tx_pin_wr_n && wr_cycle!=0 && !write_bus));
     wire [3:0] event_u = {tx_protocol,rx_protocol,
-                          tx_window && tx_full,
-                          rx_window_f && rx_empty};
+                          !train_tx_en_u && tx_window && tx_full,
+                          !train_rx_en_u && rx_window_f && rx_empty};
     always @(posedge adc_clk or negedge adc_resetn) begin
         if (!adc_resetn) begin
             err_a <= 0;
@@ -1618,6 +1734,7 @@ module CH32H417_Fsm (
     // ========================================================================
     reg status_req, status_ack_u, status_seen;
     reg [44:0] status_held, status_snapshot;
+    reg [95:0] train_snap_held, train_snap_out;
     reg [4:0] status_timer;
     wire status_req_u, status_ack;
     wire [1:0] dac_live_u;
@@ -1671,11 +1788,13 @@ module CH32H417_Fsm (
         if (!usb_resetn) begin
             status_ack_u <= 0;
             status_held <= 0;
+            train_snap_held <= 96'd0;
         end
         else if (status_req_u != status_ack_u) begin
             status_held <= {cfg_u[9:0],dac_live_u[1],rx_a_seen_u,
                 tx_usb_ready,rx_usb_ready,(wr_cycle!=0),(rd_cycle!=0),
                 dac_live_u[0],wrnf_shadow,rdne_shadow,tx_count,rx_count};
+            train_snap_held <= {train_word_err_r, train_hdr_err_cnt_r, train_blk_cnt_r, train_err_mask_r};
             status_ack_u <= status_req_u;
         end
     end
@@ -1683,10 +1802,12 @@ module CH32H417_Fsm (
         if (!ctrl_resetn) begin
             status_req <= 0;
             status_snapshot <= 0;
+            train_snap_out <= 96'd0;
             status_timer <= 0;
             status_seen <= 0;
         end else if (status_ack != status_seen) begin
             status_snapshot <= status_held;
+            train_snap_out <= train_snap_held;
             status_seen <= status_ack;
             status_timer <= 0;
         end else if (status_ack == status_req) begin
@@ -1697,6 +1818,10 @@ module CH32H417_Fsm (
             else status_timer <= status_timer + 1'b1;
         end
     end
+    assign train_err_mask_out    = train_snap_out[31:0];
+    assign train_blk_cnt_out     = train_snap_out[47:32];
+    assign train_hdr_err_cnt_out = train_snap_out[63:48];
+    assign train_word_err_out    = train_snap_out[95:64];
     // STATUS1[31] = applied RX_TIMED; STATUS0[31] = applied FRAMED,
     // STATUS0[30] = time/framing capability of this PL build.
     assign CH32H417_STATUS_REG1 =

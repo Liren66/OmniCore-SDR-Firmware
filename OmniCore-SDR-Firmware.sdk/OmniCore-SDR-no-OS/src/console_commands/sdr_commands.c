@@ -3,6 +3,7 @@
 #include "sdr_time.h"
 #include "sdr_sync.h"
 #include "sdr_hop.h"
+#include "sdr_uhsif_train.h"
 #include "sdr_runtime.h"
 #include "sdr_fir.h"
 #include "sdr_clock.h"
@@ -166,6 +167,7 @@ void sdr_commands_help(void)
     sdr_time_help();
     sdr_sync_help();
     sdr_hop_help();
+    sdr_uhsif_train_help();
 }
 
 int sdr_commands_execute(const char *input)
@@ -179,6 +181,11 @@ int sdr_commands_execute(const char *input)
 
     /* Hop engine commands (must precede SPI-touching handlers so hop_stop! always works). */
     result = sdr_hop_execute(line);
+    if (result) {
+        return result;
+    }
+    /* UHSIF IDELAYE2 & PRBS-32 training commands. */
+    result = sdr_uhsif_train_execute(line);
     if (result) {
         return result;
     }

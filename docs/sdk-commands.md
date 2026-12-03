@@ -158,6 +158,18 @@ ticks 是十进制 64 位无符号整数，1 tick = 1 个样点。详见 [hw-tim
 | `hop_status?` | 查询运行态、`rx_lock`/`tx_lock`、`completed_hops`、underrun/unlock 计数与最大锁定时间（10 ns） |
 | `hop_spi_test? [div]` | 切换 PL SPI 主机验证读取 AD9361 芯片 ID（`0x037 == 0x0A`）后立即归还 |
 
+### UHSIF IDELAYE2 自动训练与 RX PRBS-32 校验（`0x01030002` 新增）
+
+需要 `CH32H417_IP` 1.3 `0x01030002`（`system_info?` 包含 `uhsif_train=1`）。全部延迟调节仅在运行时生效、不写 Flash，且 TX/RX PRBS-32 校验不发射射频信号：
+
+| 命令 | 说明 |
+|---|---|
+| `uhsif_delay?` | 查询能力、默认抽头（`24`）、全局/逐位模式及全部 38 路 `IDELAYE2` 当前 tap 值 |
+| `uhsif_delay=<tap\|lane tap\|default>` | 设置全局 38 路 tap（`0..31`）、单路 `lane`（`0..37`）tap 或恢复默认值 `24` |
+| `uhsif_train_en=<tx> <rx>` | 使能/关闭 FPGA TX PRBS-32 硬件校验（`tx=0\|1`）与 RX PRBS-32 硬件测试源（`rx=0\|1`） |
+| `uhsif_train_clear!` | 清除 TX PRBS-32 块数、帧头误码、字错误与 32 位逐线误码掩码统计 |
+| `uhsif_train_status?` | 查询当前 `tx_en`、`rx_en`、统计块数 `blocks`、`hdr_err`、`word_err` 与 `err_mask` |
+
 ### 参考时钟、PPS 与板级
 
 | 命令 | 说明 |

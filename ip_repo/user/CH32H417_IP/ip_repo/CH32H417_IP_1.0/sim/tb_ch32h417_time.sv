@@ -270,7 +270,7 @@ module tb;
 
         // ---------------------------------------------------------------- A
         $display("=== A: version / set time now");
-        axi_read(7'h54, r); if (r != 32'h0103_0001) fail("version");
+        axi_read(7'h54, r); if (r != 32'h0103_0002) fail("version");
         axi_read(7'h08, r); if (!r[30] || !r[31]) fail("time/framed capability bits");
         axi_write(7'h10, 32'd1000); axi_write(7'h14, 32'd0); axi_write(7'h18, 32'h1);
         repeat (100) @(posedge axi_clk);
@@ -468,6 +468,119 @@ module tb;
         set_ctrl0(32'h004); set_ctrl0(32'h0);
         axi_read(7'h08, r);
         if (r[0] || r[3]) fail("legacy overflow/underflow error bits must stay 0");
+
+        // ---------------------------------------------------------------- I
+        $display("=== I: UHSIF per-lane IDELAYE2 registers & TX/RX PRBS-32 training");
+        begin
+            block_t tw, rw;
+            reg [31:0] prbs, s0, mask, stats, werr, h0v;
+            integer lane_i, wi, rx_bad;
+            int dac_before;
+
+            // 1. Default 24 on all 38 lanes
+            for (lane_i = 0; lane_i < 38; lane_i++) begin
+                axi_write(7'h60, lane_i[5:0]);
+                axi_read(7'h60, r);
+                if (r[4:0] !== 5'd24) fail($sformatf("default tap lane %0d = %0d", lane_i, r[4:0]));
+            end
+            // 2. Broadcast 17, then per-lane 5 = 11
+            axi_write(7'h5C, 32'd17);
+            axi_write(7'h5C, 32'h8000 | (32'd5 << 8) | 32'd11);
+            for (lane_i = 0; lane_i < 38; lane_i++) begin
+                axi_write(7'h60, lane_i[5:0]);
+                axi_read(7'h60, r);
+                if (lane_i == 5) begin
+                    if (r[4:0] !== 5'd11) fail($sformatf("per-lane 5 tap = %0d", r[4:0]));
+                end else begin
+                    if (r[4:0] !== 5'd17) fail($sformatf("broadcast tap lane %0d = %0d", lane_i, r[4:0]));
+                end
+            end
+            axi_write(7'h5C, 32'd24);
+
+            // Helper build PRBS-32 TX block
+            prbs = 32'h5A3C_A5C3;
+            tw[1] = {16'd0, 16'd2728}; tw[2] = 32'd0; tw[3] = 32'd0;
+            h0v = {16'h4F43, 8'h00, 8'h00};
+            h0v[7:0] = hcheck(h0v, tw[1], tw[2], tw[3]);
+            tw[0] = h0v;
+            for (wi = 0; wi < 4092; wi++) begin
+                reg [31:0] x;
+                tw[4 + wi] = prbs;
+                x = prbs ^ (prbs << 13);
+                x = x ^ (x >> 17);
+                prbs = x ^ (x << 5);
+            end
+
+            // 3. TX PRBS-32 pass check (2 blocks, TX_EN|TX_DUAL without TX_RUN)
+            dac_before = dac_start.size();
+            axi_write(7'h64, 32'h5); // tx_en=1, clear=1
+            set_ctrl0(32'h010); set_ctrl0(32'h012);
+            usb_write_block(tw);
+            usb_write_block(tw);
+            repeat (100) @(posedge axi_clk);
+            axi_read(7'h6C, stats);
+            axi_read(7'h70, werr);
+            axi_read(7'h68, mask);
+            axi_read(7'h0C, s0);
+            if (stats[15:0] !== 16'd2 || stats[31:16] !== 16'd0 || werr !== 32'd0 || mask !== 32'd0)
+                fail($sformatf("TX train pass failed: blks=%0d hdr=%0d werr=%0d mask=%08h",
+                               stats[15:0], stats[31:16], werr, mask));
+            if (dac_start.size() !== dac_before || s0[28:16] !== 13'd0)
+                fail("TX train touched DAC FIFO or DAC output");
+
+            // 4. Inject 1-bit error on bit 19 in word 100
+            tw[4 + 100] = tw[4 + 100] ^ 32'h0008_0000;
+            usb_write_block(tw);
+            tw[4 + 100] = tw[4 + 100] ^ 32'h0008_0000;
+            repeat (100) @(posedge axi_clk);
+            axi_read(7'h6C, stats);
+            axi_read(7'h70, werr);
+            axi_read(7'h68, mask);
+            if (stats[15:0] !== 16'd3 || stats[31:16] !== 16'd0 || werr !== 32'd1 || mask !== 32'h0008_0000)
+                fail($sformatf("TX bit-19 fault check failed: blks=%0d hdr=%0d werr=%0d mask=%08h",
+                               stats[15:0], stats[31:16], werr, mask));
+
+            // 5. Inject bad header checksum + clear
+            tw[0][7:0] = tw[0][7:0] ^ 8'hFF;
+            usb_write_block(tw);
+            repeat (100) @(posedge axi_clk);
+            axi_read(7'h6C, stats);
+            if (stats[15:0] !== 16'd4 || stats[31:16] !== 16'd1)
+                fail($sformatf("TX bad header check failed: blks=%0d hdr=%0d", stats[15:0], stats[31:16]));
+            axi_write(7'h64, 32'h4); // clear, disable
+            repeat (100) @(posedge axi_clk);
+            axi_read(7'h6C, stats); axi_read(7'h68, mask); axi_read(7'h70, werr);
+            if (stats !== 32'd0 || mask !== 32'd0 || werr !== 32'd0)
+                fail("TX train clear failed");
+            set_ctrl0(32'h010); set_ctrl0(32'h0);
+
+            // 6. RX PRBS-32 generator check (2 blocks)
+            evq.delete();
+            axi_write(7'h64, 32'h6); // rx_en=1, clear=1
+            set_ctrl0(32'h004); set_ctrl0(32'h005); // RX_EN|RX_DUAL
+            for (int blk = 0; blk < 2; blk++) begin
+                usb_read_block(rw);
+                h = parse_hdr(rw);
+                if (!h.ok || h.seq !== blk || h.valid !== 16'd2728 || h.t !== 64'd0)
+                    fail($sformatf("RX PRBS hdr fail blk=%0d ok=%0d seq=%0d valid=%0d", blk, h.ok, h.seq, h.valid));
+                prbs = 32'h5A3C_A5C3;
+                rx_bad = 0;
+                for (wi = 0; wi < 4092; wi++) begin
+                    reg [31:0] x;
+                    if (rw[4 + wi] !== prbs) rx_bad++;
+                    x = prbs ^ (prbs << 13);
+                    x = x ^ (x >> 17);
+                    prbs = x ^ (x << 5);
+                end
+                if (rx_bad) fail($sformatf("RX PRBS payload mismatch blk=%0d bad=%0d", blk, rx_bad));
+            end
+            set_ctrl0(32'h004); set_ctrl0(32'h0);
+            axi_write(7'h64, 32'h0);
+            drain_events();
+            if (count_events(8'h10) != 0) fail("spurious EV_RX_OVERFLOW during RX PRBS mode");
+            axi_read(7'h08, s0);
+            if (s0[7:0] !== 8'h00) fail($sformatf("unexpected USB error bits 0x%02h after training", s0[7:0]));
+        end
 
         $display("==============================================");
         if (errors == 0) $display("TB RESULT: PASS");

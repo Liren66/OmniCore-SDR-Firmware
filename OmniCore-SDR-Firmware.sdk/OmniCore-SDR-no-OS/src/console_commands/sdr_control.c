@@ -9,6 +9,7 @@
 #include "sdr_time.h"
 #include "sdr_sync.h"
 #include "sdr_hop.h"
+#include "sdr_uhsif_train.h"
 #include "sdr_runtime.h"
 #include "sdr_fir.h"
 #include "sdr_correction.h"
@@ -262,6 +263,7 @@ int sdr_control_init(void)
     }
     sdr_iq_format_init(&bridge);
     sdr_time_init(&bridge);
+    sdr_uhsif_train_init(&bridge);
     sdr_sync_init();
     sdr_hop_init();
     rc = CH32H417_IrqSetupStandalone(&irq, &bridge);
@@ -461,8 +463,8 @@ void sdr_print_system_info(void)
         "system_info board=OmniCore_SDR chip=AD9361 firmware=SDK_CMD_1.3_20261202_HOP protocol=1.0 fpga=CH32H417_IP_0x%08lx channels_rx=2 channels_tx=2 sources=0:DDS,1:USB\n",
         (unsigned long)CH32H417_IP_Version(&bridge));
     console_print(
-        "capabilities channel=1 tx_gate=1 usb=1 clock_chain=1 supported_fir_ids=0 fir_upload=1 clock_config=1 rx_correction=1 adf4002=1 ref_source=1 external_lo=1 rf_reinit=1 digital_self_test=1 events=1 overflow_policy=framed_gap_event clock_ref_source=adf4002_10MHz_discipline lock_readback=0 pps_monitor=%u pps_adjustment=1 vcxo=1\n",
-        pps_monitor_available());
+        "capabilities channel=1 tx_gate=1 usb=1 clock_chain=1 supported_fir_ids=0 fir_upload=1 clock_config=1 rx_correction=1 adf4002=1 ref_source=1 external_lo=1 rf_reinit=1 digital_self_test=1 events=1 overflow_policy=framed_gap_event clock_ref_source=adf4002_10MHz_discipline lock_readback=0 pps_monitor=%u pps_adjustment=1 vcxo=1 uhsif_train=%u\n",
+        pps_monitor_available(), sdr_uhsif_train_capable());
     console_print("iq_capabilities iq_format=1 iq8_2t2r=%u default_bits=12\n", sdr_iq_format_capable());
     console_print("time_capabilities hw_time=%u framing=%u rx_timed=%u tx_timed=%u pps_time=%u tick=sample header_bytes=16 payload_bytes=16368 fpga_version=0x%08lx\n",
                   sdr_time_capable(), sdr_time_capable(), sdr_time_capable(), sdr_time_capable(),
@@ -606,6 +608,9 @@ int sdr_set_tx_enabled(unsigned on)
     }
     if (sdr_state.tx_enabled) {
         return 0;
+    }
+    if (sdr_uhsif_train_active()) {
+        return sdr_command_error("uhsif_train_active disable_before_tx", -1);
     }
     if (sdr_state.tx_source && sdr_iq_format_check_start()) {
         return -1;

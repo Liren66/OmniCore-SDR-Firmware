@@ -28,8 +28,14 @@
 // 0x48    EVT_TIME_LO       RO
 // 0x4C    EVT_TIME_HI       RO
 // 0x50    PPS_COUNT         RO      selected PPS edges counted
-// 0x54    VERSION           RO      0x0103_0001 (IP 1.3: framed only, register map 1)
+// 0x54    VERSION           RO      0x0103_0002 (IP 1.3: framed, UHSIF PRBS-32 training)
 // 0x58    FRAME_INFO        RO      [15:0] header bytes 16, [31:16] payload bytes 16368
+// 0x5C    IDELAY_CTRL       RW      [4:0] tap (0..31), [13:8] lane (0..37), [15] lane_en (0=all)
+// 0x60    IDELAY_LANE_RD    RW      write [5:0] lane; read [13:8] lane, [4:0] tap
+// 0x64    TRAIN_CTRL        RW      bit0 tx_en, bit1 rx_en, write bit2 clear counters/mask
+// 0x68    TRAIN_ERR_MASK    RO      32-bit sticky TX pin error mask (CH32H417_DATA[31:0])
+// 0x6C    TRAIN_STATS       RO      [15:0] blocks received, [31:16] header error blocks
+// 0x70    TRAIN_WORD_ERR    RO      32-bit TX payload word error count
 	module CH32H417_IP_v1_0_S00_AXI #
 	(
 		parameter integer C_S_AXI_DATA_WIDTH	= 32,
@@ -179,7 +185,11 @@
 	reg [31:0] slv_reg0, slv_reg1;
 	reg [31:0] r_tset_lo, r_tset_hi, r_tctrl, r_rxt_lo, r_rxt_hi, r_rxn, r_rxcmd;
 	reg [4:0]  r_idelay_tap;
-	reg        r_idelay_ld_d1, r_idelay_ld;
+	reg [4:0]  r_lane_tap [0:37];
+	reg [37:0] r_idelay_ld_d1, r_idelay_ld;
+	reg [5:0]  r_idelay_rd_lane;
+	reg        r_train_tx_en, r_train_rx_en, r_train_clr_tog;
+	integer    li;
 	function [31:0] merge;
 		input [31:0] old;
 		input [31:0] nw;
@@ -194,9 +204,12 @@
 	  if (!S_AXI_ARESETN) begin
 	    slv_reg0 <= 0; slv_reg1 <= 0; r_tset_lo <= 0; r_tset_hi <= 0; r_tctrl <= 0;
 	    r_rxt_lo <= 0; r_rxt_hi <= 0; r_rxn <= 0; r_rxcmd <= 0;
-	    r_idelay_tap <= 5'd24; r_idelay_ld_d1 <= 1'b0; r_idelay_ld <= 1'b0;
+	    r_idelay_tap <= 5'd24; r_idelay_ld_d1 <= 38'd0; r_idelay_ld <= 38'd0;
+	    r_idelay_rd_lane <= 6'd0;
+	    r_train_tx_en <= 1'b0; r_train_rx_en <= 1'b0; r_train_clr_tog <= 1'b0;
+	    for (li = 0; li < 38; li = li + 1) r_lane_tap[li] <= 5'd24;
 	  end else begin
-	    r_idelay_ld_d1 <= slv_reg_wren && (waddr == 5'd23);
+	    r_idelay_ld_d1 <= 38'd0;
 	    r_idelay_ld <= r_idelay_ld_d1;
 	    if (slv_reg_wren) begin
 	      case (waddr)
@@ -209,7 +222,22 @@
 	        5'd13: r_rxt_hi     <= merge(r_rxt_hi,  wdata_full, S_AXI_WSTRB);
 	        5'd14: r_rxn        <= merge(r_rxn,     wdata_full, S_AXI_WSTRB);
 	        5'd15: r_rxcmd      <= wdata_full;
-	        5'd23: r_idelay_tap <= wdata_full[4:0];
+	        5'd23: begin
+	          r_idelay_tap <= wdata_full[4:0];
+	          if (!wdata_full[15]) begin
+	            for (li = 0; li < 38; li = li + 1) r_lane_tap[li] <= wdata_full[4:0];
+	            r_idelay_ld_d1 <= 38'h3F_FFFF_FFFF;
+	          end else if (wdata_full[13:8] < 6'd38) begin
+	            r_lane_tap[wdata_full[13:8]] <= wdata_full[4:0];
+	            r_idelay_ld_d1 <= (38'd1 << wdata_full[13:8]);
+	          end
+	        end
+	        5'd24: r_idelay_rd_lane <= (wdata_full[5:0] < 6'd38) ? wdata_full[5:0] : 6'd37;
+	        5'd25: begin
+	          r_train_tx_en <= wdata_full[0];
+	          r_train_rx_en <= wdata_full[1];
+	          if (wdata_full[2]) r_train_clr_tog <= ~r_train_clr_tog;
+	        end
 	        default: ;
 	      endcase
 	    end
@@ -250,6 +278,8 @@
 	wire evt_empty;
 	wire [95:0] evt_word;
 	wire [15:0] frame_status;
+	wire [31:0] train_err_mask, train_word_err;
+	wire [15:0] train_blk_cnt, train_hdr_err_cnt;
     CH32H417_Fsm CH32H417_Fsm_inst(
 		.ctrl_clk(S_AXI_ACLK),
 		.ctrl_resetn(S_AXI_ARESETN),
@@ -301,7 +331,14 @@
 		.evt_word(evt_word),
 		.frame_status(frame_status),
 		.tx_idelay_tap(r_idelay_tap),
-		.tx_idelay_ld(r_idelay_ld)
+		.tx_idelay_ld_vec(r_idelay_ld),
+		.train_tx_en(r_train_tx_en),
+		.train_rx_en(r_train_rx_en),
+		.train_clr_tog(r_train_clr_tog),
+		.train_err_mask_out(train_err_mask),
+		.train_blk_cnt_out(train_blk_cnt),
+		.train_hdr_err_cnt_out(train_hdr_err_cnt),
+		.train_word_err_out(train_word_err)
     );
 
 	// ------------------------------------------------------------------
@@ -334,9 +371,14 @@
 	    5'd18: reg_data_out = evt_word[31:0];
 	    5'd19: reg_data_out = evt_word[63:32];
 	    5'd20: reg_data_out = snap_pps_count;
-	    5'd21: reg_data_out = 32'h0103_0001;
+	    5'd21: reg_data_out = 32'h0103_0002;
 	    5'd22: reg_data_out = {16'd16368, 16'd16};
 	    5'd23: reg_data_out = {27'd0, r_idelay_tap};
+	    5'd24: reg_data_out = {18'd0, r_idelay_rd_lane, 3'd0, r_lane_tap[r_idelay_rd_lane]};
+	    5'd25: reg_data_out = {30'd0, r_train_rx_en, r_train_tx_en};
+	    5'd26: reg_data_out = train_err_mask;
+	    5'd27: reg_data_out = {train_hdr_err_cnt, train_blk_cnt};
+	    5'd28: reg_data_out = train_word_err;
 	    default: reg_data_out = 32'd0;
 	  endcase
 	end

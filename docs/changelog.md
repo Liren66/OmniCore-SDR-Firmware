@@ -6,6 +6,7 @@
 
 | 发布 | FPGA `CH32H417_IP` | SDK 标识 | CH32 桥接 | OmniCore Host |
 |---|---|---|---|---|
+| v2026.12.03.1 | 1.3（`0x01030002`，逐位 IDELAYE2 训练 + RX PRBS-32）+ OC_SYNC_AXI 1.0 + **OC_HOP_ENGINE_AXI 1.1** | `SDK_CMD_1.3_20261202_HOP`（新增 `uhsif_train=1`） | 1.0.1 | 0.6.0+；跳频需 0.9.0+；`och uhsif-train` 需 **1.0.1+** |
 | v2026.12.03 | 1.3（`0x01030001`，IDELAYE2 校准 + 时序优化）+ OC_SYNC_AXI 1.0 + **OC_HOP_ENGINE_AXI 1.1** | `SDK_CMD_1.3_20261202_HOP` | 1.0.1 | 0.6.0 及以上；硬件跳频需 **0.9.0+**（推荐 **0.9.1**） |
 | v2026.12.02 | 1.3（`0x01030001`）+ OC_SYNC_AXI 1.0 + **OC_HOP_ENGINE_AXI 1.1** | `SDK_CMD_1.3_20261202_HOP` | 1.0.1 | 0.6.0 及以上；硬件跳频需 **0.9.0+**（推荐 **0.9.1**） |
 | v2026.11.08 | 1.3（`0x01030001`）+ OC_SYNC_AXI 1.0（`BOOT.bin` 同 v2026.11.07.2） | `SDK_CMD_1.2_20261107_SYNC` | **1.0.1** | 0.6.0 及以上；每次查询 USB-C 电流需 0.7.1 |
@@ -16,6 +17,17 @@
 | v2026.10.29 / .1 | 1.1 | `SDK_CMD_1.0_20261026_VCXO` | 无版本号、无 Bootloader | 0.5.x 及以前 |
 
 `BOOT.bin` 与 OmniCore Host 必须按上表配套；CH32 桥接固件对数据内容透明，与 Zynq 固件版本无关。
+
+## v2026.12.03.1：CH32H417 UHSIF 逐位 IDELAYE2 自动训练与硬件 RX PRBS-32 校验
+
+更新 `BOOT.bin` 中的 FPGA 位流（`CH32H417_IP` 1.3 `0x01030002`）与 Zynq no-OS 应用（新增 `uhsif_train=1`）；CH32 桥接固件保持 1.0.1。自动训练功能需配合 **[OmniCore Host 1.0.1](https://github.com/Liren66/OmniCore-SDR-Host/releases/tag/v1.0.1)**，其余功能向下兼容。
+
+- **FPGA `CH32H417_IP` v1.3（`0x01030002`）**：
+  - 保留全部 38 路 `IDELAYE2` 上电默认值 `24`，通过 AXI `0x5C..0x70` 开放 38 路逐位 `IDELAYE2` 读写、TX PRBS-32 硬件误码校验器（533 MB/s 线速无射频发射）与 RX PRBS-32 硬件测试源。
+  - `tb_ch32h417_time.sv` 仿真通过；实现时序：**WNS = +0.293 ns**、**TNS = 0.000 ns**、**WHS = +0.025 ns**、`ch32h417_clk` **WNS = +0.511 ns**、`IDELAYE2 = 45`、`IDELAYCTRL = 2`、`ZHOLD_DELAY = 0`，CDC 146/146 Safe。
+- **Zynq SDK**：新增 `sdr_uhsif_train.c/.h`，`system_info?` 上报 `uhsif_train=1`，提供 `uhsif_delay?`、`uhsif_delay=`、`uhsif_train_en=`、`uhsif_train_clear!`、`uhsif_train_status?`。
+- **板上实测（Windows 11 + USB 3.0 + OmniCore Host 1.0.1）**：
+  - `och uhsif-train`（136 ms）与 `--per-bit`（466 ms）扫描 0..31 全通过、默认抽头 `24` 保持不变，TX/RX 64/64 块 PRBS-32 校验均 0 误码；训练后 `2TX 61.44M`（368.776 MB/s）与 `2T2R 44M`（264.240 / 264.017 MB/s）30 秒连跑 0 异常。
 
 ## v2026.12.03：CH32H417 UHSIF 输入 IDELAYE2 校准与 FPGA 时序余量优化
 
