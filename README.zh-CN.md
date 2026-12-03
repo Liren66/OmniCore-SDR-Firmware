@@ -31,11 +31,11 @@ OmniCore SDR 的板端固件与下载工具仓库。OmniCore SDR 是一块基于
 
 ## 当前版本
 
-**[v2026.12.02](https://github.com/Liren66/OmniCore-SDR-Firmware/releases/tag/v2026.12.02)**：Zynq 固件 **`SDK_CMD_1.3_20261202_HOP`**，新增 FPGA 硬件跳频引擎（**`OC_HOP_ENGINE_AXI` v1.1**：单向最高 20,000 跳/秒、双向 FDD 最高 10,000 跳/秒，支持不断流在线热切换），并默认在初始化时关闭 AD9361 内部 FIR；CH32 桥接固件保持 **1.0.1**（同 [v2026.11.08](https://github.com/Liren66/OmniCore-SDR-Firmware/releases/tag/v2026.11.08)）。配套上位机：**[OmniCore Host 0.9.1](https://github.com/Liren66/OmniCore-SDR-Host/releases/tag/v0.9.1)**（硬件跳频功能需 0.9.0+）。
+**[v2026.12.03](https://github.com/Liren66/OmniCore-SDR-Firmware/releases/tag/v2026.12.03)**：更新 `BOOT.bin` 中的 FPGA 位流，在 CH32H417 UHSIF 全 38 路输入引入 200 MHz `IDELAYCTRL` 实时校准的 `IDELAYE2`（取代未校准 `ZHOLD_DELAY`，根治高带宽长稳热态下的偶发帧头错包），并将全局时序 WNS 从 `+0.207 ns` 提升至 **`+0.370 ns`**。Zynq SDK 仍为 **`SDK_CMD_1.3_20261202_HOP`**（`OC_HOP_ENGINE_AXI` v1.1 + 默认关闭 FIR），CH32 桥接固件保持 **1.0.1**（同 [v2026.11.08](https://github.com/Liren66/OmniCore-SDR-Firmware/releases/tag/v2026.11.08)）。配套上位机：**[OmniCore Host 0.9.1](https://github.com/Liren66/OmniCore-SDR-Host/releases/tag/v0.9.1)**（硬件跳频功能需 0.9.0+）。
 
 | 组件 | 版本 | 需要的 OmniCore Host |
 |---|---|---|
-| Zynq `BOOT.bin` | v2026.12.02（`CH32H417_IP` 1.3 + `OC_SYNC_AXI` 1.0 + `OC_HOP_ENGINE_AXI` 1.1） | **0.6.0 及以上**；硬件跳频（`och_hop_*`、`hop_sweep`、`hop_benchmark`）需 **0.9.0+**（推荐 **0.9.1**） |
+| Zynq `BOOT.bin` | v2026.12.03（`CH32H417_IP` 1.3 + `OC_SYNC_AXI` 1.0 + `OC_HOP_ENGINE_AXI` 1.1） | **0.6.0 及以上**；硬件跳频（`och_hop_*`、`hop_sweep`、`hop_benchmark`）需 **0.9.0+**（推荐 **0.9.1**） |
 | CH32 桥接 | 1.0.1 | USB 升级需 0.5.0 及以上；每次查询 USB-C 电流需 0.7.1 |
 
 需要旧行为（OCH 0.5.x）请使用 v2026.11.03。历次版本与配套关系见 [更新记录](docs/changelog.md)。

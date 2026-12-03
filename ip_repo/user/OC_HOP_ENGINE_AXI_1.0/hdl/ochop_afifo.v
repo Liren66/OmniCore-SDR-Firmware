@@ -20,7 +20,8 @@ module ochop_afifo #(
     localparam integer DEPTH = 1 << AW;
     (* ram_style = "distributed" *) reg [W-1:0] mem [0:DEPTH-1];
 
-    reg [AW:0] wb, wg, rb, rg;
+    reg [AW:0] wb, wg, rg;
+    (* MAX_FANOUT = 16 *) reg [AW:0] rb;
     (* ASYNC_REG = "TRUE", SHREG_EXTRACT = "NO" *) reg [AW:0] rg_w1, rg_w2;
     (* ASYNC_REG = "TRUE", SHREG_EXTRACT = "NO" *) reg [AW:0] wg_r1, wg_r2;
 

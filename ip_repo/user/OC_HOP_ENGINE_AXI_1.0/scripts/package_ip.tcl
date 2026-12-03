@@ -21,7 +21,7 @@ set_property display_name {OmniCore 10k hops/s FDD Frequency Hopping Engine} $co
 set_property description {Hardware sample-timed ultra-wideband FDD frequency hopping engine for AD9361: 1024-entry RX/TX BRAM dictionaries, 8192-step sequence, 25-33 MHz PL SPI preloader with hardware ALC errata guard, GHz trim burst, CTRL_IN parallel trigger and PLL lock monitor.} $core
 set_property vendor_display_name {OmniCore} $core
 set_property supported_families {zynq Production} $core
-set_property core_revision 2 $core
+set_property core_revision 5 $core
 
 foreach bi [ipx::get_bus_interfaces -quiet -of_objects $core] {
     set bn [get_property name $bi]

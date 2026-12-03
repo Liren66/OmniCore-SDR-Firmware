@@ -6,6 +6,7 @@
 
 | 发布 | FPGA `CH32H417_IP` | SDK 标识 | CH32 桥接 | OmniCore Host |
 |---|---|---|---|---|
+| v2026.12.03 | 1.3（`0x01030001`，IDELAYE2 校准 + 时序优化）+ OC_SYNC_AXI 1.0 + **OC_HOP_ENGINE_AXI 1.1** | `SDK_CMD_1.3_20261202_HOP` | 1.0.1 | 0.6.0 及以上；硬件跳频需 **0.9.0+**（推荐 **0.9.1**） |
 | v2026.12.02 | 1.3（`0x01030001`）+ OC_SYNC_AXI 1.0 + **OC_HOP_ENGINE_AXI 1.1** | `SDK_CMD_1.3_20261202_HOP` | 1.0.1 | 0.6.0 及以上；硬件跳频需 **0.9.0+**（推荐 **0.9.1**） |
 | v2026.11.08 | 1.3（`0x01030001`）+ OC_SYNC_AXI 1.0（`BOOT.bin` 同 v2026.11.07.2） | `SDK_CMD_1.2_20261107_SYNC` | **1.0.1** | 0.6.0 及以上；每次查询 USB-C 电流需 0.7.1 |
 | v2026.11.07.2 | 1.3（`0x01030001`）+ OC_SYNC_AXI 1.0 | `SDK_CMD_1.2_20261107_SYNC` | 1.0.0 | 0.6.0 及以上；多板同步 `och sync` 需 0.7.0 |
@@ -15,6 +16,22 @@
 | v2026.10.29 / .1 | 1.1 | `SDK_CMD_1.0_20261026_VCXO` | 无版本号、无 Bootloader | 0.5.x 及以前 |
 
 `BOOT.bin` 与 OmniCore Host 必须按上表配套；CH32 桥接固件对数据内容透明，与 Zynq 固件版本无关。
+
+## v2026.12.03：CH32H417 UHSIF 输入 IDELAYE2 校准与 FPGA 时序余量优化
+
+仅更新 `BOOT.bin` 中的 FPGA 位流；Zynq no-OS 应用（`SDK_CMD_1.3_20261202_HOP`）与 CH32 桥接固件（1.0.1）均保持不变，上位机兼容性同 v2026.12.02（0.6.0+ 通用，硬件跳频需 0.9.0+ / 推荐 0.9.1）。
+
+- **修复长时间高吞吐 TX / 2T2R 偶发 `tx_header_error` 丢帧**：
+  - 根因定位：在 133.333 MHz CH32H417 UHSIF 接口下，Vivado 原先对 `tx_pin_*` 输入 IOB 寄存器自动插入未校准 `ZHOLD_DELAY`（Slow 角延迟 `+6.250 ns`），热态漂移后使部分数据线采样窗口逼近周期边界，引起连续流块头校验偶发失败（`code=5`）并导致丢帧。
+  - 修复方案：在 `CH32H417_Fsm.v` 综合分支中为 32 位 `CH32H417_DATA` 显式例化 `IOBUF`，并为全部 38 路 CH32H417 输入信号（32 位数据 + `SEL[1:0]` / `OE_n` / `RD_n` / `WR_n` / `CS_n`）例化 `IODELAY_GROUP = "dev_if_delay_group"` 的 200 MHz `IDELAYCTRL` 实时 PVT 校准 `IDELAYE2`（`VAR_LOAD`，默认抽头 `24`），彻底清除 `ZHOLD_DELAY`（routed DCP 中为 0），并通过 AXI 寄存器 `0x5C`（`0x43C1005C`）暴露 5-bit 在线抽头读/写用于产线/硬件眼图调试。
+- **FPGA 时序余量（WNS）大幅提升**：
+  - 对 `CH32H417_Fsm` 与 `OC_HOP_ENGINE_AXI` 关键组合路径实施流水寄存器化、扇出收敛与 `rdne_out`/`wrnf_out` IOB 打包，并在 `constrain.xdc` 与 `scripts/build_hop_bitstream.tcl` 中补充 `SLEW FAST`、异步复位 `set_max_delay` 及实现阶段临时过约束优化（布线后清除恢复正常 Clock Uncertainty）。
+  - 最终实现收敛：全局 / `rx_clk`（245.761 MHz）**WNS = +0.370 ns**（较 v2026.12.02 的 `+0.207 ns` 提升 **+79%**），**TNS = 0.000 ns**，**WHS = +0.036 ns**，**THS = 0.000 ns**；`ch32h417_clk` WNS **+0.846 ns**；`clk_fpga_0` WNS **+1.873 ns**。
+- **验证与实测（Windows 11 + USB 3.0 5.0 Gbit/s + OmniCore Host 0.9.1）**：
+  - `CH32H417_IP` 与 `OC_HOP_ENGINE_AXI` 的 `xsim` 仿真均输出 `TB RESULT: PASS`（0 错误）。
+  - 板上硬件眼图扫描 `tap = 0, 4, 8, 12, 16, 20, 24, 28, 31` 全程 0 `tx_header_error` / 0 `tx_underflow`。
+  - 默认 `tap=24` 连续 6×600 秒（共 1 小时）热态长稳压测：`2T2R 44 MS/s`（×2）、`2TX 61.44 MS/s`（×2）、`2RX 61.44 MS/s`（×2）全部达到线速满带宽且 **0 溢出、0 欠流、0 `tx_header_error`**。
+  - `hop_benchmark` 第 1–4 项（10k 跳 UWB FDD + 定时 RX/TX 流、缓存快装、变采样率/变掩码及 IQ8）与 `--diag`（20–70 µs 全守护时间扫描）均 **0 underruns / 0 unlocks** 通过。
 
 ## v2026.12.02：硬件超宽带高速跳频与默认关闭 FIR（SDK `SDK_CMD_1.3_20261202_HOP`）
 

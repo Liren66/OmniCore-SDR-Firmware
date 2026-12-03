@@ -323,3 +323,9 @@ set_property IOSTANDARD LVCMOS25 [get_ports {AD9361_CTRL_IN[*] AD9361_RX_LOCK AD
 set_property SLEW FAST [get_ports {AD9361_CTRL_IN[*]}]
 # ochop_afifo distributed RAM CDC path (s_axi_aclk -> radio_clk)
 set_max_delay -datapath_only 8.000 -from [get_cells -hierarchical -filter {NAME =~ */OC_HOP_ENGINE_AXI_0/*/u_desc_fifo/mem_reg*}]
+
+# CH32H417 UHSIF fast slew and bounded DATA tri-state turnaround
+set_property SLEW FAST [get_ports {CH32H417_DATA_0[*] CH32H417_RDNE_0 CH32H417_WRNF_0}]
+set_max_delay -datapath_only 9.000 -from [get_ports {CH32H417_CS_n_0 CH32H417_OE_n_0 CH32H417_WR_n_0 CH32H417_SEL_0[*]}] -to [get_ports {CH32H417_DATA_0[*]}]
+# Reset-synchronizer async preset/clear arcs in CH32H417_IP (PS AXI reset -> CH32H417/radio clocks)
+set_max_delay -datapath_only 8.000 -from $ps_domain -to [get_pins -hier -filter {NAME =~ */CH32H417_IP_0/*/*release_reg*/CLR || NAME =~ */CH32H417_IP_0/*/u_timekeeper/rel_reg*/CLR}]

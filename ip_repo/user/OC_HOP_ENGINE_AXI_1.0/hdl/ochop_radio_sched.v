@@ -71,18 +71,24 @@ module ochop_radio_sched (
 
     // 2-stage pipelined 64-bit start time comparator for 245.76 MHz closure
     reg cmp_hi_gt, cmp_hi_eq, cmp_lo_ge;
+    reg time_valid_r;
+    reg start_trig_ok;
     always @(posedge radio_clk or negedge radio_rstn) begin
         if (!radio_rstn) begin
-            cmp_hi_gt <= 1'b0;
-            cmp_hi_eq <= 1'b0;
-            cmp_lo_ge <= 1'b0;
+            cmp_hi_gt     <= 1'b0;
+            cmp_hi_eq     <= 1'b0;
+            cmp_lo_ge     <= 1'b0;
+            time_valid_r  <= 1'b0;
+            start_trig_ok <= 1'b0;
         end else begin
-            cmp_hi_gt <= (time_now[63:32] > r_start_time[63:32]);
-            cmp_hi_eq <= (time_now[63:32] == r_start_time[63:32]);
-            cmp_lo_ge <= (time_now[31:0]  >= r_start_time[31:0]);
+            cmp_hi_gt     <= (time_now[63:32] > r_start_time[63:32]);
+            cmp_hi_eq     <= (time_now[63:32] == r_start_time[63:32]);
+            cmp_lo_ge     <= (time_now[31:0]  >= r_start_time[31:0]);
+            time_valid_r  <= time_valid;
+            start_trig_ok <= (cfg_pulse && (cfg_arm || cfg_stop)) ? 1'b0 :
+                             (r_arm_now || (time_valid_r && (cmp_hi_gt || (cmp_hi_eq && cmp_lo_ge))));
         end
     end
-    wire start_time_reached = cmp_hi_gt || (cmp_hi_eq && cmp_lo_ge);
 
     // Registered 1-entry prefetch stage (breaks desc_fifo distributed RAM -> dwell_cnt path)
     reg        pf_valid;
@@ -103,6 +109,11 @@ module ochop_radio_sched (
     reg [15:0] seq_rem;
     reg        seq_at_last;
     reg        hop_inc_r;
+    (* MAX_FANOUT = 24 *) reg eff_cap_r;
+    (* MAX_FANOUT = 24 *) reg eff_clr_r;
+    reg        eff_ack_r;
+    reg [1:0]  eff_ack_seq_r;
+    reg [63:0] time_now_d1;
 
     wire [23:0] cfg_dwell_m1_w = (cfg_default_dwell >= 24'd16) ? (cfg_default_dwell - 24'd1) : 24'd15;
 
@@ -133,6 +144,11 @@ module ochop_radio_sched (
             seq_rem            <= 16'd0;
             seq_at_last        <= 1'b1;
             hop_inc_r          <= 1'b0;
+            eff_cap_r          <= 1'b0;
+            eff_clr_r          <= 1'b0;
+            eff_ack_r          <= 1'b0;
+            eff_ack_seq_r      <= 2'd0;
+            time_now_d1        <= 64'd0;
             desc_ren           <= 1'b0;
             ctrl_in_out        <= 4'hE; // Parked at slot 7 (CTRL_IN[3:1]=3'd7) so Hop 0 (slot 0) always toggles
             tx_blank_out       <= 1'b0;
@@ -147,8 +163,23 @@ module ochop_radio_sched (
             eff_time_out       <= 64'd0;
             eff_hop_out        <= 64'd0;
         end else begin
-            desc_ren  <= 1'b0;
-            hop_inc_r <= 1'b0;
+            desc_ren    <= 1'b0;
+            hop_inc_r   <= 1'b0;
+            eff_cap_r   <= 1'b0;
+            eff_clr_r   <= 1'b0;
+            eff_ack_r   <= 1'b0;
+            time_now_d1 <= time_now;
+            if (eff_clr_r) begin
+                eff_time_out    <= 64'd0;
+                eff_hop_out     <= 64'd0;
+                upd_ack_seq_out <= eff_ack_seq_r;
+            end else if (eff_cap_r) begin
+                eff_time_out    <= time_now_d1;
+                eff_hop_out     <= hop_count_out;
+                upd_ack_seq_out <= eff_ack_seq_r;
+            end else if (eff_ack_r) begin
+                upd_ack_seq_out <= eff_ack_seq_r;
+            end
 
             if (cfg_pulse && cfg_clear)
                 hop_count_out <= 64'd0;
@@ -164,7 +195,7 @@ module ochop_radio_sched (
                 end
                 if (!cfg_stop && !cfg_arm && cfg_upd_timing) begin
                     if (running_out || (armed_out && preload_ready && sample_strobe && pf_valid &&
-                                        (r_arm_now || (time_valid && start_time_reached)))) begin
+                                        start_trig_ok)) begin
                         r_pending_dwell_m1 <= cfg_dwell_m1_w;
                         r_pending_guard    <= cfg_guard_ticks;
                         r_upd_pending      <= 1'b1;
@@ -173,9 +204,8 @@ module ochop_radio_sched (
                         r_default_dwell_m1 <= cfg_dwell_m1_w;
                         r_guard_ticks      <= cfg_guard_ticks;
                         r_upd_pending      <= 1'b0;
-                        upd_ack_seq_out    <= cfg_upd_seq;
-                        eff_time_out       <= 64'd0;
-                        eff_hop_out        <= 64'd0;
+                        eff_clr_r          <= 1'b1;
+                        eff_ack_seq_r      <= cfg_upd_seq;
                     end
                 end
             end
@@ -185,7 +215,8 @@ module ochop_radio_sched (
                 running_out     <= 1'b0;
                 pf_valid        <= 1'b0;
                 r_upd_pending   <= 1'b0;
-                upd_ack_seq_out <= cfg_upd_seq;
+                eff_ack_r       <= 1'b1;
+                eff_ack_seq_r   <= cfg_upd_seq;
                 tx_blank_out    <= 1'b0;
                 guard_cnt       <= 16'd0;
                 dwell_cnt       <= 24'd0;
@@ -203,9 +234,8 @@ module ochop_radio_sched (
                 r_blank_en         <= cfg_blank_en;
                 r_arm_now          <= cfg_arm_now;
                 r_upd_pending      <= 1'b0;
-                upd_ack_seq_out    <= cfg_upd_seq;
-                eff_time_out       <= 64'd0;
-                eff_hop_out        <= 64'd0;
+                eff_clr_r          <= 1'b1;
+                eff_ack_seq_r      <= cfg_upd_seq;
                 armed_out          <= 1'b1;
                 running_out        <= 1'b0;
                 pf_valid           <= 1'b0;
@@ -226,7 +256,7 @@ module ochop_radio_sched (
                     pf_valid    <= 1'b1;
                 end
                 // Wait for preloader to finish Slots 0..6 and for trigger time
-                if (preload_ready && sample_strobe && (r_arm_now || (time_valid && start_time_reached))) begin
+                if (preload_ready && sample_strobe && start_trig_ok) begin
                     if (pf_valid) begin
                         pf_valid        <= 1'b0;
                         armed_out       <= 1'b0;
@@ -297,9 +327,8 @@ module ochop_radio_sched (
                                     r_default_dwell_m1 <= r_pending_dwell_m1;
                                     r_guard_ticks      <= r_pending_guard;
                                     r_upd_pending      <= 1'b0;
-                                    upd_ack_seq_out    <= r_upd_req_seq;
-                                    eff_time_out       <= time_now;
-                                    eff_hop_out        <= hop_count_out;
+                                    eff_cap_r          <= 1'b1;
+                                    eff_ack_seq_r      <= r_upd_req_seq;
                                 end
                                 if (seq_at_last) begin
                                     seq_rem     <= r_seq_len_m1;
@@ -317,9 +346,8 @@ module ochop_radio_sched (
                                     r_default_dwell_m1 <= r_pending_dwell_m1;
                                     r_guard_ticks      <= r_pending_guard;
                                     r_upd_pending      <= 1'b0;
-                                    upd_ack_seq_out    <= r_upd_req_seq;
-                                    eff_time_out       <= time_now;
-                                    eff_hop_out        <= hop_count_out;
+                                    eff_cap_r          <= 1'b1;
+                                    eff_ack_seq_r      <= r_upd_req_seq;
                                     dwell_cnt          <= r_pending_dwell_m1;
                                 end else begin
                                     dwell_cnt          <= r_default_dwell_m1;
@@ -336,7 +364,8 @@ module ochop_radio_sched (
                             dwell_is_zero  <= 1'b1;
                             if (r_upd_pending) begin
                                 r_upd_pending   <= 1'b0;
-                                upd_ack_seq_out <= r_upd_req_seq;
+                                eff_ack_r       <= 1'b1;
+                                eff_ack_seq_r   <= r_upd_req_seq;
                             end
                         end
                     end

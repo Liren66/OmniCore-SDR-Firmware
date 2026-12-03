@@ -62,6 +62,7 @@ module CH32H417_Fsm (
     input  wire        dac_valid_0, dac_valid_1, dac_enable_0, dac_enable_1,
     output wire [15:0] dac_data_i0_out, dac_data_q0_out,
     output wire [15:0] dac_data_i1_out, dac_data_q1_out,
+    input  wire        hop_tx_blank,
     input  wire [31:0] CH32H417_CTRL_REG0, CH32H417_CTRL_REG1,
     output wire [31:0] CH32H417_STATUS_REG0, CH32H417_STATUS_REG1,
     // Time base in the radio (adc_clk) domain.
@@ -76,7 +77,9 @@ module CH32H417_Fsm (
     input  wire        evt_pop,
     output wire        evt_empty,
     output wire [95:0] evt_word,
-    output wire [15:0] frame_status    // ctrl_clk, independently synchronized bits
+    output wire [15:0] frame_status,   // ctrl_clk, independently synchronized bits
+    input  wire [4:0]  tx_idelay_tap,
+    input  wire        tx_idelay_ld
 );
     // Samples per 16368-byte payload and 96-bit groups per block.
     localparam [12:0] FR_S_SINGLE = 13'd5456;
@@ -151,7 +154,7 @@ module CH32H417_Fsm (
     reg [9:0] cfg_held;                 // 当前已接受的配置，含IQ8/FRAMED/RX_TIMED
     reg [31:0] cfg_seen;                // 上次已处理的软件寄存器值
     reg cfg_req, config_error;
-    reg [9:0] cfg_u, cfg_a, cfg_d;       // 三个时钟域实际使用的配置
+    (* MAX_FANOUT = 24 *) reg [9:0] cfg_u, cfg_a, cfg_d;       // 三个时钟域实际使用的配置
     (* MARK_DEBUG = "TRUE" *) wire iq8_active_u = cfg_u[7];
     reg ack_u, ack_a, ack_d;
     wire [2:0] cfg_ack;
@@ -362,10 +365,20 @@ module CH32H417_Fsm (
         end
     end
     assign tx_u_seen_d = tx_u_seen_d_sync;
-    wire rx_adc_ready = rx_a_guard && rx_u_seen_a && cfg_a[0];
+    (* MAX_FANOUT = 16 *) reg rx_adc_ready_a;
+    always @(posedge adc_clk or negedge rx_a_guard) begin
+        if (!rx_a_guard) rx_adc_ready_a <= 1'b0;
+        else rx_adc_ready_a <= rx_u_seen_a && cfg_a[0];
+    end
+    wire rx_adc_ready = rx_adc_ready_a;
     wire rx_usb_ready = rx_u_guard && rx_a_seen_u && cfg_u[0];
     wire tx_usb_ready = tx_u_guard && tx_d_seen_u && cfg_u[1];
-    wire tx_dac_ready = tx_d_guard && tx_u_seen_d && cfg_d[1];
+    (* MAX_FANOUT = 16 *) reg tx_dac_ready_d;
+    always @(posedge dac_clk or negedge tx_d_guard) begin
+        if (!tx_d_guard) tx_dac_ready_d <= 1'b0;
+        else tx_dac_ready_d <= tx_u_seen_d && cfg_d[1];
+    end
+    wire tx_dac_ready = tx_dac_ready_d;
 
     // ========================================================================
     // 4. ADC入队：保留旧工程12位I/Q格式。单通道选择0或1；双通道同时入队。
@@ -414,7 +427,8 @@ module CH32H417_Fsm (
         .sdata(rx_cmd_word), .busy(rx_cmd_busy),
         .dclk(adc_clk), .drstn(adc_resetn), .dpulse(rxc_pulse), .ddata(rxc_word)
     );
-    reg rxc_pend, rxc_stop, rxc_now;
+    (* MAX_FANOUT = 24 *) reg rxc_pend, rxc_stop;
+    reg rxc_now;
     reg [31:0] rxc_n;
     reg [63:0] rxc_t;
     wire rxc_take;
@@ -457,7 +471,7 @@ module CH32H417_Fsm (
     end
 
     localparam [1:0] W_IDLE = 2'd0, W_WAIT = 2'd1, W_RUN = 2'd2, W_PAD = 2'd3;
-    reg [1:0] wst;
+    (* MAX_FANOUT = 24 *) reg [1:0] wst;
     reg [12:0] wpos, wvalid;
     reg [63:0] wtime;
     reg [15:0] wseq;
@@ -465,8 +479,10 @@ module CH32H417_Fsm (
     reg f_tv, f_sob, f_gap, f_late;
     reg w_finite, w_eob, w_auto_done;
     reg [31:0] w_left;
-    reg wpos_z, wpos_l, w_left1;  // registered wpos==0, wpos==last, w_left==1
+    reg wpos_z, w_left1;  // registered wpos==0, w_left==1
+    (* MAX_FANOUT = 24 *) reg wpos_l;  // registered wpos==last
     reg [1:0] w_settle;
+    reg w_settle_z;
     reg pa_v, pb_v;
     reg [63:0] pa_time;
     reg [15:0] pa_seq;
@@ -493,24 +509,24 @@ module CH32H417_Fsm (
     // to less than one block (rx_low from the USB domain) before it pads the
     // broken block and resumes. Without this hysteresis every block the host
     // frees would be consumed by padding and the stream would never recover.
-    wire rx_low_u;
+    reg rx_low_u_reg;
     (* ASYNC_REG = "TRUE", SHREG_EXTRACT = "NO" *) reg rx_low_a1, rx_low_a2;
     always @(posedge adc_clk or negedge rx_a_guard) begin
         if (!rx_a_guard) begin
             rx_low_a1 <= 1'b0; rx_low_a2 <= 1'b0;
         end else begin
-            rx_low_a1 <= rx_low_u; rx_low_a2 <= rx_low_a1;
+            rx_low_a1 <= rx_low_u_reg; rx_low_a2 <= rx_low_a1;
         end
     end
     reg w_ovf_pad;
     wire fr_stop = rxc_pend && rxc_stop;
     wire fr_start_cmd = rxc_pend && !rxc_stop;
     wire fr_last = w_finite && w_left1;
-    wire fr_wait_go = (wst == W_WAIT) && (w_settle == 2'd0) && s3_v && s3_ge && !fr_stop;
-    wire fr_run_sample = fr_on && s3_v && (((wst == W_RUN) && !fr_stop) || fr_wait_go);
+    wire fr_wait_go = (wst == W_WAIT) && w_settle_z && s3_ge;
+    (* MAX_FANOUT = 16 *) wire fr_run_sample = fr_on && s3_v && !fr_stop && ((wst == W_RUN) || fr_wait_go);
     wire fr_blocked = sk_full || (wpos_z && w_gap_next && !rx_low_a2);
     wire fr_pad_go = (wst == W_PAD) && !sk_full && (!w_ovf_pad || rx_low_a2);
-    wire fr_wr = fr_on && ((fr_run_sample && !fr_blocked) || fr_pad_go);
+    (* MAX_FANOUT = 16 *) wire fr_wr = fr_on && ((fr_run_sample && !fr_blocked) || fr_pad_go);
     wire [47:0] fr_din = (wst == W_PAD) ? 48'd0 : (cfg_a[2] ? s3_dual : {24'd0, s3_single});
     always @(posedge adc_clk or negedge rx_a_guard) begin
         if (!rx_a_guard) begin
@@ -543,7 +559,7 @@ module CH32H417_Fsm (
             wst <= W_IDLE; wpos <= 0; wpos_z <= 1'b1; wpos_l <= 1'b0; wvalid <= 0; wtime <= 0; wseq <= 0;
             w_sob_next <= 1'b1; w_gap_next <= 0;
             f_tv <= 0; f_sob <= 0; f_gap <= 0; f_late <= 0;
-            w_finite <= 0; w_eob <= 0; w_auto_done <= 0; w_left <= 0; w_left1 <= 1'b0; w_settle <= 0;
+            w_finite <= 0; w_eob <= 0; w_auto_done <= 0; w_left <= 0; w_left1 <= 1'b0; w_settle <= 0; w_settle_z <= 1'b1;
             w_T <= 64'hFFFF_FFFF_FFFF_FFFF;
             pa_v <= 0; pa_time <= 0; pa_seq <= 0; pa_cnt <= 0; pa_flags <= 0;
             pb_v <= 0; pb_hdr <= 0;
@@ -551,10 +567,16 @@ module CH32H417_Fsm (
             rtag_lost <= 0; w_ovf_pad <= 0;
         end else begin
             pa_v <= 1'b0;
+            pa_time <= wtime;
+            pa_seq  <= wseq;
+            pa_cnt  <= (wst == W_PAD) ? wvalid : fr_a_samples;
             ea_v <= 1'b0;
             ea_seq <= wseq;          // event time/seq: sample in stage 3 this cycle
             ea_time <= s3_time;
-            if (w_settle != 0) w_settle <= w_settle - 1'b1;
+            if (w_settle != 0) begin
+                w_settle <= w_settle - 1'b1;
+                w_settle_z <= (w_settle == 2'd1);
+            end
             // Header stage: the tag word is the complete 16-byte block header.
             pb_v <= pa_v;
             if (pa_v)
@@ -577,7 +599,7 @@ module CH32H417_Fsm (
                         if (rxc_now) begin
                             wst <= W_RUN;
                         end else begin
-                            wst <= W_WAIT; w_T <= rxc_t; w_settle <= 2'd3;
+                            wst <= W_WAIT; w_T <= rxc_t; w_settle <= 2'd3; w_settle_z <= 1'b0;
                         end
                     end
                 end
@@ -611,7 +633,7 @@ module CH32H417_Fsm (
                             w_sob_next <= 1'b0; w_gap_next <= 1'b0;
                         end
                         if (wpos_l) begin
-                            pa_v <= 1'b1; pa_time <= wtime; pa_seq <= wseq; pa_cnt <= wvalid;
+                            pa_v <= 1'b1;
                             pa_flags <= {2'b00, 1'b1, f_late, w_eob || fr_stop, f_gap, f_sob, f_tv};
                             wpos <= 0; wpos_z <= 1'b1; wpos_l <= 1'b0; wseq <= wseq + 1'b1; w_ovf_pad <= 1'b0;
                             if (w_eob || fr_stop) begin
@@ -629,7 +651,7 @@ module CH32H417_Fsm (
                 // ---------------- one sample in RUN (or the WAIT start) ----------------
                 if (fr_run_sample) begin
                     if (w_finite) w_left <= w_left - 1'b1; w_left1 <= (w_left == 32'd2);
-                    if (fr_wait_go && s3_gt) begin
+                    if (fr_wait_go && (wst == W_WAIT) && s3_gt) begin
                         ea_v <= 1'b1; ea_code <= EV_RX_LATE;
                     end
                     if (!fr_blocked) begin
@@ -639,7 +661,7 @@ module CH32H417_Fsm (
                             w_sob_next <= 1'b0; w_gap_next <= 1'b0;
                         end
                         if (wpos_l) begin
-                            pa_v <= 1'b1; pa_time <= wtime; pa_seq <= wseq; pa_cnt <= fr_a_samples;
+                            pa_v <= 1'b1;
                             pa_flags <= {2'b00, 1'b0, f_late, fr_last, f_gap, f_sob, f_tv};
                             wpos <= 0; wpos_z <= 1'b1; wpos_l <= 1'b0; wseq <= wseq + 1'b1;
                             wst <= fr_last ? W_IDLE : W_RUN;
@@ -772,18 +794,99 @@ module CH32H417_Fsm (
     reg [63:0] tx_partial;
     reg [47:0] tx_iq8_partial;
     // Capture the physical write data and qualifiers in the same input stage.
-    // Raw WR_n previously drove the wide tx_partial clock-enable decode; its
-    // first beat could advance tx_phase without loading the corresponding word.
+    // Explicit IOBUF + calibrated IDELAYE2 (VAR_LOAD) replaces uncalibrated ZHOLD_DELAY
+    // on CH32H417 inputs at 133.333 MHz so sampling sits cleanly in the data eye.
+    (* IOB = "TRUE" *) reg [31:0] rx_pin_word;
+    wire rx_data_oe = !CH32H417_CS_n && !CH32H417_OE_n &&
+                      CH32H417_WR_n && (CH32H417_SEL == 2'b01) && rx_usb_ready;
+    wire [31:0] ch32_data_dly;
+    wire        ch32_cs_n_dly, ch32_wr_n_dly, ch32_rd_n_dly, ch32_oe_n_dly;
+    wire [1:0]  ch32_sel_dly;
+`ifdef SYNTHESIS
+    wire [31:0] ch32_data_ibuf;
+    wire [5:0]  ch32_ctrl_in = {CH32H417_SEL, CH32H417_OE_n, CH32H417_RD_n, CH32H417_WR_n, CH32H417_CS_n};
+    wire [5:0]  ch32_ctrl_dly;
+    genvar gi;
+    generate
+        for (gi = 0; gi < 32; gi = gi + 1) begin : g_ch32_data_io
+            IOBUF u_data_iobuf (
+                .IO(CH32H417_DATA[gi]),
+                .I(rx_pin_word[gi]),
+                .T(!rx_data_oe),
+                .O(ch32_data_ibuf[gi])
+            );
+            (* IODELAY_GROUP = "dev_if_delay_group" *)
+            IDELAYE2 #(
+                .CINVCTRL_SEL("FALSE"),
+                .DELAY_SRC("IDATAIN"),
+                .HIGH_PERFORMANCE_MODE("FALSE"),
+                .IDELAY_TYPE("VAR_LOAD"),
+                .IDELAY_VALUE(24),
+                .PIPE_SEL("FALSE"),
+                .REFCLK_FREQUENCY(200.0),
+                .SIGNAL_PATTERN("DATA")
+            ) u_data_idelay (
+                .C(ctrl_clk),
+                .CE(1'b0),
+                .INC(1'b0),
+                .LD(tx_idelay_ld),
+                .LDPIPEEN(1'b0),
+                .REGRST(1'b0),
+                .CINVCTRL(1'b0),
+                .CNTVALUEIN(tx_idelay_tap),
+                .DATAIN(1'b0),
+                .IDATAIN(ch32_data_ibuf[gi]),
+                .CNTVALUEOUT(),
+                .DATAOUT(ch32_data_dly[gi])
+            );
+        end
+        for (gi = 0; gi < 6; gi = gi + 1) begin : g_ch32_ctrl_dly
+            (* IODELAY_GROUP = "dev_if_delay_group" *)
+            IDELAYE2 #(
+                .CINVCTRL_SEL("FALSE"),
+                .DELAY_SRC("IDATAIN"),
+                .HIGH_PERFORMANCE_MODE("FALSE"),
+                .IDELAY_TYPE("VAR_LOAD"),
+                .IDELAY_VALUE(24),
+                .PIPE_SEL("FALSE"),
+                .REFCLK_FREQUENCY(200.0),
+                .SIGNAL_PATTERN("DATA")
+            ) u_ctrl_idelay (
+                .C(ctrl_clk),
+                .CE(1'b0),
+                .INC(1'b0),
+                .LD(tx_idelay_ld),
+                .LDPIPEEN(1'b0),
+                .REGRST(1'b0),
+                .CINVCTRL(1'b0),
+                .CNTVALUEIN(tx_idelay_tap),
+                .DATAIN(1'b0),
+                .IDATAIN(ch32_ctrl_in[gi]),
+                .CNTVALUEOUT(),
+                .DATAOUT(ch32_ctrl_dly[gi])
+            );
+        end
+    endgenerate
+    assign {ch32_sel_dly, ch32_oe_n_dly, ch32_rd_n_dly, ch32_wr_n_dly, ch32_cs_n_dly} = ch32_ctrl_dly;
+`else
+    assign CH32H417_DATA = rx_data_oe ? rx_pin_word : 32'bz;
+    assign ch32_data_dly = CH32H417_DATA;
+    assign ch32_cs_n_dly = CH32H417_CS_n;
+    assign ch32_wr_n_dly = CH32H417_WR_n;
+    assign ch32_rd_n_dly = CH32H417_RD_n;
+    assign ch32_oe_n_dly = CH32H417_OE_n;
+    assign ch32_sel_dly  = CH32H417_SEL;
+`endif
     (* IOB = "TRUE" *) reg [31:0] tx_pin_data;
     (* IOB = "TRUE" *) reg tx_pin_cs_n, tx_pin_wr_n, tx_pin_rd_n, tx_pin_oe_n;
     (* IOB = "TRUE" *) reg [1:0] tx_pin_sel;
     always @(posedge CH32H417_CLK) begin
-        tx_pin_data <= CH32H417_DATA;
-        tx_pin_cs_n <= CH32H417_CS_n;
-        tx_pin_wr_n <= CH32H417_WR_n;
-        tx_pin_rd_n <= CH32H417_RD_n;
-        tx_pin_oe_n <= CH32H417_OE_n;
-        tx_pin_sel <= CH32H417_SEL;
+        tx_pin_data <= ch32_data_dly;
+        tx_pin_cs_n <= ch32_cs_n_dly;
+        tx_pin_wr_n <= ch32_wr_n_dly;
+        tx_pin_rd_n <= ch32_rd_n_dly;
+        tx_pin_oe_n <= ch32_oe_n_dly;
+        tx_pin_sel <= ch32_sel_dly;
     end
     wire [31:0] tx_word = swap32(tx_pin_data);
     // Expand before the unchanged 96-to-48 FIFO. Each byte is signed IQ8;
@@ -812,6 +915,8 @@ module CH32H417_Fsm (
     wire [47:0] dac_sample;
     wire dac_sample_valid;
     reg [2:0] dac_cached, dac_reserved;
+    (* MAX_FANOUT = 24 *) reg dac_has_sample;
+    reg [11:0] dac_head_i0, dac_head_q0, dac_head_i1, dac_head_q1;
     // DAC预读缓存：仅4个寄存器字，直接写在当前模块中。
     // cached = 已返回、可使用的字数；reserved = 已请求但尚未消费的字数。
     // reserved 包含还在FIFO输出流水线中的字，防止暂停时缓存被挤满。
@@ -837,25 +942,40 @@ module CH32H417_Fsm (
             tx_d_valid_pipe <= tx_dac_ready && tx_d_valid;
         end
     end
-    wire [47:0] dac_return_data = cfg_d[4] ? tx_d_dout_pipe : {24'd0,tx_s_dout_pipe};
+    wire [47:0] dac_return_data = cfg_d[4] ? tx_d_dout_pipe :
+        (cfg_d[5] ? {24'd0, tx_s_dout_pipe} : {tx_s_dout_pipe, 24'd0});
     wire dac_return_valid = cfg_d[4] ? tx_d_valid_pipe : tx_s_valid_pipe;
     wire dac_cache_push = tx_dac_ready && dac_return_valid;
-    wire dac_cache_pop = tx_dac_ready && tx_pop && (dac_cached != 0);
+    (* MAX_FANOUT = 16 *) wire dac_cache_pop = tx_pop;
+    wire [1:0] dac_cache_rd_next = dac_cache_rd_ptr + 2'd1;
+    (* MAX_FANOUT = 16 *) wire dac_head_sel_ret = dac_cache_push &&
+        (dac_cache_pop ? (dac_cached == 3'd1) : (dac_cached == 3'd0));
+    wire [47:0] dac_head_next = dac_head_sel_ret ? dac_return_data : dac_cache[dac_cache_rd_next];
 
     assign tx_fifo_read = tx_dac_ready &&
         !(cfg_d[4] ? tx_d_empty : tx_s_empty) && (dac_reserved < 4);
-    assign dac_sample_valid = (dac_cached != 0);
+    assign dac_sample_valid = dac_has_sample;
     assign dac_sample = dac_cache[dac_cache_rd_ptr];
 
     always @(posedge dac_clk or negedge tx_d_guard) begin
         if (!tx_d_guard) begin
             dac_cached <= 0;
             dac_reserved <= 0;
+            dac_has_sample <= 1'b0;
+            dac_head_i0 <= 12'd0;
+            dac_head_q0 <= 12'd0;
+            dac_head_i1 <= 12'd0;
+            dac_head_q1 <= 12'd0;
             dac_cache_rd_ptr <= 0;
             dac_cache_wr_ptr <= 0;
         end else if (!tx_dac_ready) begin
             dac_cached <= 0;
             dac_reserved <= 0;
+            dac_has_sample <= 1'b0;
+            dac_head_i0 <= 12'd0;
+            dac_head_q0 <= 12'd0;
+            dac_head_i1 <= 12'd0;
+            dac_head_q1 <= 12'd0;
             dac_cache_rd_ptr <= 0;
             dac_cache_wr_ptr <= 0;
         end else begin
@@ -865,12 +985,19 @@ module CH32H417_Fsm (
                 dac_cache_wr_ptr <= dac_cache_wr_ptr + 1'b1;
             end
             if (dac_cache_pop)
-                dac_cache_rd_ptr <= dac_cache_rd_ptr + 1'b1;
+                dac_cache_rd_ptr <= dac_cache_rd_next;
+            if (dac_cache_pop || (dac_cache_push && (dac_cached == 3'd0))) begin
+                dac_head_i0 <= dac_head_next[47:36];
+                dac_head_q0 <= dac_head_next[35:24];
+                dac_head_i1 <= dac_head_next[23:12];
+                dac_head_q1 <= dac_head_next[11:0];
+            end
 
             case ({dac_cache_push, dac_cache_pop})
-                2'b10: dac_cached <= dac_cached + 1'b1;
-                2'b01: dac_cached <= dac_cached - 1'b1;
-                default: dac_cached <= dac_cached;
+                2'b10: begin dac_cached <= dac_cached + 1'b1; dac_has_sample <= 1'b1; end
+                2'b01: begin dac_cached <= dac_cached - 1'b1; dac_has_sample <= (dac_cached > 3'd1); end
+                2'b11: begin dac_cached <= dac_cached;        dac_has_sample <= 1'b1; end
+                default: begin dac_cached <= dac_cached;      dac_has_sample <= dac_has_sample; end
             endcase
             case ({tx_fifo_read, dac_cache_pop})
                 2'b10: dac_reserved <= dac_reserved + 1'b1;
@@ -895,25 +1022,61 @@ module CH32H417_Fsm (
     wire [1:0] last_phase = iq8_active_u ? 2'd1 : 2'd2;
     wire tx_space = !tx_full && (iq8_active_u ? (tx_count <= TX_MAX_USED_IQ8) :
         (cfg_u[4] ? (tx_count <= TX_MAX_USED_DUAL) : (tx_count <= TX_MAX_USED_SINGLE)));
+    wire [12:0] fr_u_groups = iq8_active_u ? FR_G_IQ8 : FR_G_12;
+    reg rx_has_block_r;
+    reg tx_space_r;
+    reg [1:0] tx_post_wait;
+    always @(posedge CH32H417_CLK or negedge rx_u_guard) begin
+        if (!rx_u_guard) begin
+            rx_has_block_r <= 1'b0;
+            rx_low_u_reg <= 1'b0;
+        end else begin
+            rx_has_block_r <= rx_usb_ready && (rx_count >= fr_u_groups);
+            rx_low_u_reg <= rx_usb_ready && (rx_count < fr_u_groups);
+        end
+    end
+    always @(posedge CH32H417_CLK or negedge tx_u_guard) begin
+        if (!tx_u_guard) begin
+            tx_space_r <= 1'b0;
+            tx_post_wait <= 2'd0;
+        end else begin
+            tx_space_r <= tx_space;
+            if (!tx_pin_wr_n)
+                tx_post_wait <= 2'd2;
+            else if (tx_post_wait != 2'd0)
+                tx_post_wait <= tx_post_wait - 2'd1;
+        end
+    end
     // A read needs one complete block (header tag + all groups);
     // a write also needs room in the TX header FIFO.
-    wire [12:0] fr_u_groups = iq8_active_u ? FR_G_IQ8 : FR_G_12;
-    wire rx_space_f = !rtag_empty && rx_valid && (rx_count >= fr_u_groups);
+    wire rx_space_f = !rtag_empty && rx_valid && rx_has_block_r;
     wire rx_space_sel = rx_space_f;
-    assign rx_low_u = rx_usb_ready && (rx_count < fr_u_groups);
     wire wtag_full;
-    wire tx_space_sel = tx_space && !wtag_full;
-    assign CH32H417_RDNE = rx_usb_ready && ((rd_cycle == 0) ? rx_space_sel :
-                                             (rx_admitted && rd_cycle < 4098));
-    assign CH32H417_WRNF = tx_usb_ready && ((wr_cycle == 0) ? tx_space_sel :
-                                             (tx_admitted && wr_cycle < 4096));
+    wire tx_space_sel = tx_space_r && !wtag_full && (tx_post_wait == 2'd0);
+    (* IOB = "TRUE" *) reg rdne_out, wrnf_out;
+    (* IOB = "FALSE", KEEP = "TRUE", DONT_TOUCH = "TRUE" *) reg rdne_shadow, wrnf_shadow;
+    wire rdne_next = rx_usb_ready && (CH32H417_RD_n ?
+        ((rd_cycle == 13'd0) && rx_space_sel) :
+        ((rd_cycle == 13'd0) ? (read_bus && rx_space_sel) : (rx_admitted && (rd_cycle < 13'd4097))));
+    wire wrnf_next = tx_usb_ready && (tx_pin_wr_n ?
+        ((wr_cycle == 13'd0) && tx_space_sel) :
+        ((wr_cycle == 13'd0) ? (write_bus && tx_space_sel) : (tx_admitted && (wr_cycle < 13'd4095))));
+    always @(posedge CH32H417_CLK) begin
+        rdne_out <= rdne_next;
+        rdne_shadow <= rdne_next;
+        wrnf_out <= wrnf_next;
+        wrnf_shadow <= wrnf_next;
+    end
+    assign CH32H417_RDNE = rdne_out;
+    assign CH32H417_WRNF = wrnf_out;
     wire tx_window = write_bus && tx_usb_ready && wr_cycle < 4096;
     // Words 0..3 of each transaction are the header, 4..4095 the payload.
     // The source advances one cycle before the output register launches it.
     wire rx_window_f = read_bus && rx_usb_ready && rd_cycle >= 5 && rd_cycle < 4097;
     wire rx_take = rx_window_f && rx_admitted && rx_valid;
+    reg wr_cycle_pl;
     wire tx_take = tx_window && ((wr_cycle == 0) ? tx_space_sel : tx_admitted);
-    wire tx_take_pl = tx_take && !(wr_cycle < 4);
+    wire tx_take_pl = write_bus && tx_usb_ready && tx_admitted && wr_cycle_pl;
     assign rx_pop = rx_take && (rx_phase == last_phase);
     assign tx_push = tx_take_pl && (tx_phase == last_phase) && !tx_full;
     reg [127:0] rx_hdr;
@@ -946,7 +1109,6 @@ module CH32H417_Fsm (
     // Register all 32 output bits together in the I/O bank. The previous
     // combinational cache/phase mux allowed word transitions at the CH32
     // sampling edge. Keep output enable independent of RDNE for the last word.
-    (* IOB = "TRUE" *) reg [31:0] rx_pin_word;
     // A separate fabric register observes the same D/clock without loading the
     // IOB register Q. DONT_TOUCH prevents synthesis from merging the two banks.
     // This probe is an equal-value shadow, not an electrical readback of the pad.
@@ -956,9 +1118,6 @@ module CH32H417_Fsm (
         rx_pin_word <= rx_hdr_slot ? rx_hdr_word : (rx_valid ? swap32(rx_word) : 32'd0);
         dbg_usb_rx_word <= rx_hdr_slot ? rx_hdr_word : (rx_valid ? swap32(rx_word) : 32'd0);
     end
-    assign CH32H417_DATA = (!CH32H417_CS_n && !CH32H417_OE_n &&
-        CH32H417_WR_n && CH32H417_SEL == 2'b01 && rx_usb_ready) ?
-        rx_pin_word : 32'bz;
     always @(posedge CH32H417_CLK or negedge rx_u_guard) begin
         if (!rx_u_guard) begin
             rd_cycle <= 0;
@@ -982,6 +1141,7 @@ module CH32H417_Fsm (
     always @(posedge CH32H417_CLK or negedge tx_u_guard) begin
         if (!tx_u_guard) begin
             wr_cycle <= 0;
+            wr_cycle_pl <= 1'b0;
             tx_admitted <= 0;
             tx_phase <= 0;
             tx_partial <= 0;
@@ -989,12 +1149,15 @@ module CH32H417_Fsm (
         end else begin
             if (tx_pin_wr_n) begin
                 wr_cycle <= 0;
+                wr_cycle_pl <= 1'b0;
                 tx_admitted <= 0;
                 tx_phase <= 0;
             end
             else begin
                 if (wr_cycle < 4097) wr_cycle <= wr_cycle + 1'b1;
                 if (wr_cycle == 0) tx_admitted <= write_bus && tx_usb_ready && tx_space_sel;
+                if (wr_cycle == 13'd3) wr_cycle_pl <= 1'b1;
+                else if (wr_cycle == 13'd4095) wr_cycle_pl <= 1'b0;
             end
             if (tx_take_pl) begin
                 if (tx_phase == 0) tx_partial[63:32] <= tx_word;
@@ -1010,21 +1173,28 @@ module CH32H417_Fsm (
     // 7. DAC消费缓存。数据在消费沿之前已经有效，不额外延迟DAC输出。
     // ========================================================================
     // 预填充期间不报下溢；启动后缺数输出0并锁存错误，后来有数继续输出。
-    wire dac_need = cfg_d[4] ?
-        (dac_enable_0 && dac_enable_1 && dac_valid_0 && dac_valid_1) :
-        (cfg_d[5] ? (dac_enable_1 && dac_valid_1) : (dac_enable_0 && dac_valid_0));
+    reg dac_ch_en_r;
+    always @(posedge dac_clk or negedge tx_d_guard) begin
+        if (!tx_d_guard) dac_ch_en_r <= 1'b0;
+        else dac_ch_en_r <= cfg_d[4] ? (dac_enable_0 && dac_enable_1) :
+                                       (cfg_d[5] ? dac_enable_1 : dac_enable_0);
+    end
+    (* MAX_FANOUT = 16 *) wire dac_need = dac_ch_en_r && (cfg_d[4] ?
+        (dac_valid_0 && dac_valid_1) :
+        (cfg_d[5] ? dac_valid_1 : dac_valid_0));
 
     // ------------------------------------------------------------------------
     // 7b. 成帧TX（dac_clk == adc_clk）：按块头时间精确起播。
     // ------------------------------------------------------------------------
     reg d_run;   // registered: tx_dac_ready && TX_RUN
+    wire d_run_next = tx_dac_ready && cfg_d[6];
     always @(posedge dac_clk or negedge tx_d_guard)
         if (!tx_d_guard) d_run <= 1'b0;
-        else d_run <= tx_dac_ready && cfg_d[6];
+        else d_run <= d_run_next;
     wire [12:0] fr_d_samples = !cfg_d[4] ? FR_S_SINGLE : (cfg_d[7] ? FR_S_IQ8 : FR_S_DUAL);
     wire tf_empty;
     wire [128:0] tf_rdata;
-    wire dtag_ren;                 // consumer takes the prefetched tag
+    (* MAX_FANOUT = 24 *) wire dtag_ren; // consumer takes the prefetched tag
     reg nt_v, nt_vok;
     reg [128:0] nt_q;
     wire tf_ren = !tf_empty && !nt_v;
@@ -1057,7 +1227,10 @@ module CH32H417_Fsm (
     wire        nt_valid_ok = nt_vok;
 
     localparam [1:0] D_IDLE = 2'd0, D_WAIT = 2'd1, D_PLAY = 2'd2, D_DISC = 2'd3;
-    reg [1:0] dst;
+    (* MAX_FANOUT = 16 *) reg [1:0] dst;
+    (* KEEP = "TRUE", DONT_TOUCH = "TRUE" *) reg d_playing_out_r;
+    (* KEEP = "TRUE", DONT_TOUCH = "TRUE" *) reg d_playing_pop_r;
+    reg d_disc_r;
     reg [12:0] d_cnt, d_valid;
     reg [63:0] d_T;
     reg [63:0] d_Tc;   // d_T - 2: arm one sample early, first pop at T
@@ -1084,12 +1257,11 @@ module CH32H417_Fsm (
     // before the exported dac_valid strobe. Frame 0 is therefore presented
     // one strobe early (arm) and popped at the strobe of time T.
     wire d_start_ok = (dst == D_WAIT) && d_settled && t_eq && !d_armed;
-    wire d_playing = d_run && ((dst == D_PLAY) || ((dst == D_WAIT) && d_armed));
-    wire d_play_pop = d_run && ((dst == D_PLAY) || ((dst == D_WAIT) && d_armed)) &&
-                      dac_need && !tx_empty;
+    wire d_playing = d_playing_out_r;
+    wire d_play_pop = d_playing_pop_r && dac_need && !tx_empty;
     wire d_arm = d_run && (dst == D_WAIT) && !d_armed && (d_untimed || (d_settled && d_play_q)) &&
                  dac_need && !tx_empty;
-    wire d_disc_pop = d_run && (dst == D_DISC) && !tx_empty;
+    wire d_disc_pop = d_disc_r && !tx_empty;
     wire d_pop = d_play_pop || d_disc_pop;
     wire d_blk_end = d_pop && d_cnt_last;
     wire d_valid_end = d_play_pop && d_cnt_vend && !d_vfull;
@@ -1129,7 +1301,8 @@ module CH32H417_Fsm (
     end
     always @(posedge dac_clk or negedge tx_d_guard) begin
         if (!tx_d_guard) begin
-            dst <= D_IDLE; d_cnt <= 0; d_cnt_last <= 1'b0; d_cnt_vend <= 1'b0; d_valid <= 0; d_T <= 64'hFFFF_FFFF_FFFF_FFFF; d_Tc <= 64'hFFFF_FFFF_FFFF_FFFD; d_armed <= 1'b0; d_untimed <= 1'b0;
+            dst <= D_IDLE; d_playing_out_r <= 1'b0; d_playing_pop_r <= 1'b0; d_disc_r <= 1'b0;
+            d_cnt <= 0; d_cnt_last <= 1'b0; d_cnt_vend <= 1'b0; d_valid <= 0; d_T <= 64'hFFFF_FFFF_FFFF_FFFF; d_Tc <= 64'hFFFF_FFFF_FFFF_FFFD; d_armed <= 1'b0; d_untimed <= 1'b0;
             d_seq <= 0; d_exp <= 0; d_eob <= 0; d_in_burst <= 0; d_drop <= 0;
             d_play_blk <= 0; d_uf <= 0; d_settle <= 0; d_vm1 <= 0; d_vfull <= 0;
             rq_uf <= 0; rq_late <= 0; rq_ack <= 0; rq_seq <= 0; rq_hdr <= 0;
@@ -1137,7 +1310,8 @@ module CH32H417_Fsm (
             rq_uf <= 1'b0; rq_late <= 1'b0; rq_ack <= 1'b0; rq_seq <= 1'b0; rq_hdr <= 1'b0;
             if (d_settle != 0) d_settle <= d_settle - 1'b1;
             if (!d_run) begin
-                dst <= D_IDLE; d_cnt <= 0; d_cnt_last <= 1'b0; d_cnt_vend <= (d_vm1 == 13'd0); d_in_burst <= 0; d_drop <= 0; d_uf <= 0;
+                dst <= D_IDLE; d_playing_out_r <= 1'b0; d_playing_pop_r <= 1'b0; d_disc_r <= 1'b0;
+                d_cnt <= 0; d_cnt_last <= 1'b0; d_cnt_vend <= (d_vm1 == 13'd0); d_in_burst <= 0; d_drop <= 0; d_uf <= 0;
             end else begin
                 if (d_pop) begin
                     d_cnt <= d_cnt + 1'b1;
@@ -1150,16 +1324,17 @@ module CH32H417_Fsm (
                     d_uf <= 1'b1;
                 end
                 if (d_play_pop) d_uf <= 1'b0;
-                if (d_arm) d_armed <= 1'b1;
-                if (dst == D_WAIT && d_play_pop) begin dst <= D_PLAY; d_armed <= 1'b0; end
+                if (d_arm) begin d_armed <= 1'b1; d_playing_out_r <= 1'b1; d_playing_pop_r <= 1'b1; end
+                if (dst == D_WAIT && d_play_pop) begin dst <= D_PLAY; d_armed <= 1'b0; d_playing_out_r <= 1'b1; d_playing_pop_r <= 1'b1; d_disc_r <= 1'b0; end
                 if (d_late) begin
                     rq_late <= 1'b1;
                     d_drop <= 1'b1; d_play_blk <= 1'b0; dst <= D_DISC;
+                    d_playing_out_r <= 1'b0; d_playing_pop_r <= 1'b0; d_disc_r <= 1'b1;
                 end
-                if (d_valid_end) dst <= D_DISC;
+                if (d_valid_end) begin dst <= D_DISC; d_playing_out_r <= 1'b0; d_playing_pop_r <= 1'b0; d_disc_r <= 1'b1; end
                 if (d_blk_end) begin
                     d_cnt <= 0; d_cnt_last <= 1'b0; d_cnt_vend <= (d_vm1 == 13'd0);
-                    dst <= D_IDLE;
+                    dst <= D_IDLE; d_playing_out_r <= 1'b0; d_playing_pop_r <= 1'b0; d_disc_r <= 1'b0;
                     if (d_eob) begin
                         if (d_play_blk) rq_ack <= 1'b1;
                         d_in_burst <= 1'b0; d_drop <= 1'b0;
@@ -1175,20 +1350,29 @@ module CH32H417_Fsm (
                     if (!nt_ok || !nt_valid_ok) begin
                         rq_hdr <= 1'b1;
                         d_drop <= 1'b1; d_play_blk <= 1'b0; d_eob <= 1'b0; dst <= D_DISC;
+                        d_playing_out_r <= 1'b0; d_playing_pop_r <= 1'b0; d_disc_r <= 1'b1;
                     end else if (d_drop_eff && !nt_sob) begin
                         d_play_blk <= 1'b0; dst <= D_DISC;
+                        d_playing_out_r <= 1'b0; d_playing_pop_r <= 1'b0; d_disc_r <= 1'b1;
                     end else if (nt_valid == 0) begin
                         d_drop <= 1'b0; d_play_blk <= d_burst_eff; dst <= D_DISC;
+                        d_playing_out_r <= 1'b0; d_playing_pop_r <= 1'b0; d_disc_r <= 1'b1;
                     end else begin
                         d_drop <= 1'b0; d_play_blk <= 1'b1; d_in_burst <= 1'b1;
                         if (nt_has_time) begin
                             dst <= D_WAIT; d_settle <= 2'd3; d_untimed <= 1'b0;
+                            d_playing_out_r <= 1'b0; d_playing_pop_r <= 1'b0; d_disc_r <= 1'b0;
                         end else if (d_blk_end && dst == D_PLAY) begin
                             dst <= D_PLAY;               // seamless continuation in a burst
+                            d_playing_out_r <= 1'b1; d_playing_pop_r <= 1'b1; d_disc_r <= 1'b0;
                         end else begin
                             dst <= D_WAIT; d_untimed <= 1'b1;   // untimed start: arm first
+                            d_playing_out_r <= 1'b0; d_playing_pop_r <= 1'b0; d_disc_r <= 1'b0;
                         end
                     end
+                end
+                if (!d_run_next) begin
+                    d_playing_out_r <= 1'b0; d_playing_pop_r <= 1'b0; d_disc_r <= 1'b0;
                 end
             end
         end
@@ -1198,19 +1382,11 @@ module CH32H417_Fsm (
         cfg_d[4] && (dac_valid_0 || dac_valid_1) &&
         (!dac_enable_0 || !dac_enable_1 || (dac_valid_0 != dac_valid_1));
     assign tx_pop = d_pop;
-    wire dac_present = d_playing && !tx_empty;
-    wire [15:0] ext_i0 = cfg_d[4] ? {dac_sample[47:36],4'b0} :
-                        (cfg_d[5] ? 16'd0 : {dac_sample[23:12],4'b0});
-    wire [15:0] ext_q0 = cfg_d[4] ? {dac_sample[35:24],4'b0} :
-                        (cfg_d[5] ? 16'd0 : {dac_sample[11:0],4'b0});
-    wire [15:0] ext_i1 = cfg_d[4] ? {dac_sample[23:12],4'b0} :
-                        (cfg_d[5] ? {dac_sample[23:12],4'b0} : 16'd0);
-    wire [15:0] ext_q1 = cfg_d[4] ? {dac_sample[11:0],4'b0} :
-                        (cfg_d[5] ? {dac_sample[11:0],4'b0} : 16'd0);
-    assign dac_data_i0_out = !cfg_d[1] ? dac_data_i0 : (dac_present ? ext_i0 : 16'd0);
-    assign dac_data_q0_out = !cfg_d[1] ? dac_data_q0 : (dac_present ? ext_q0 : 16'd0);
-    assign dac_data_i1_out = !cfg_d[1] ? dac_data_i1 : (dac_present ? ext_i1 : 16'd0);
-    assign dac_data_q1_out = !cfg_d[1] ? dac_data_q1 : (dac_present ? ext_q1 : 16'd0);
+    (* MAX_FANOUT = 24 *) wire dac_present = d_playing_out_r && dac_has_sample && !hop_tx_blank;
+    assign dac_data_i0_out = !cfg_d[1] ? dac_data_i0 : (dac_present ? {dac_head_i0,4'b0} : 16'd0);
+    assign dac_data_q0_out = !cfg_d[1] ? dac_data_q0 : (dac_present ? {dac_head_q0,4'b0} : 16'd0);
+    assign dac_data_i1_out = !cfg_d[1] ? dac_data_i1 : (dac_present ? {dac_head_i1,4'b0} : 16'd0);
+    assign dac_data_q1_out = !cfg_d[1] ? dac_data_q1 : (dac_present ? {dac_head_q1,4'b0} : 16'd0);
 
     // ------------------------------------------------------------------------
     // 7c. 事件FIFO：RX/TX事件（带样点时间）送到AXI时钟域。
@@ -1445,6 +1621,13 @@ module CH32H417_Fsm (
     reg [4:0] status_timer;
     wire status_req_u, status_ack;
     wire [1:0] dac_live_u;
+    reg tx_dac_ready_r;
+    always @(posedge dac_clk or negedge dac_resetn) begin
+        if (!dac_resetn)
+            tx_dac_ready_r <= 1'b0;
+        else
+            tx_dac_ready_r <= tx_dac_ready;
+    end
     // DAC运行状态：CH32H417_CLK 域的两拍同步；只同步独立的状态位。
     (* ASYNC_REG = "TRUE", SHREG_EXTRACT = "NO" *)
     reg [1:0] dac_live_u_meta, dac_live_u_sync;
@@ -1453,7 +1636,7 @@ module CH32H417_Fsm (
             dac_live_u_meta <= 0;
             dac_live_u_sync <= 0;
         end else begin
-            dac_live_u_meta <= {tx_dac_ready,d_run};
+            dac_live_u_meta <= {tx_dac_ready_r,d_run};
             dac_live_u_sync <= dac_live_u_meta;
         end
     end
@@ -1492,7 +1675,7 @@ module CH32H417_Fsm (
         else if (status_req_u != status_ack_u) begin
             status_held <= {cfg_u[9:0],dac_live_u[1],rx_a_seen_u,
                 tx_usb_ready,rx_usb_ready,(wr_cycle!=0),(rd_cycle!=0),
-                dac_live_u[0],CH32H417_WRNF,CH32H417_RDNE,tx_count,rx_count};
+                dac_live_u[0],wrnf_shadow,rdne_shadow,tx_count,rx_count};
             status_ack_u <= status_req_u;
         end
     end

@@ -32,11 +32,11 @@ Modules, clocks, and interfaces are described in [docs/architecture.md](docs/arc
 
 ## Current release
 
-**[v2026.12.02](https://github.com/Liren66/OmniCore-SDR-Firmware/releases/tag/v2026.12.02)**: Zynq firmware **`SDK_CMD_1.3_20261202_HOP`** with FPGA hardware frequency hopping (**`OC_HOP_ENGINE_AXI` v1.1**: up to 20,000 hops/s single-dir / 10,000 hops/s FDD + glitch-free live timing hot-switching) and the AD9361 programmable FIR switched off by default at boot; CH32 bridge firmware remains **1.0.1** (from [v2026.11.08](https://github.com/Liren66/OmniCore-SDR-Firmware/releases/tag/v2026.11.08)). Companion host release: **[OmniCore Host 0.9.1](https://github.com/Liren66/OmniCore-SDR-Host/releases/tag/v0.9.1)** (hardware hopping requires 0.9.0+).
+**[v2026.12.03](https://github.com/Liren66/OmniCore-SDR-Firmware/releases/tag/v2026.12.03)**: Updates the FPGA bitstream inside `BOOT.bin` with 200 MHz `IDELAYCTRL`-calibrated `IDELAYE2` capture on all 38 CH32H417 UHSIF input lines (replacing uncalibrated `ZHOLD_DELAY` to eliminate long-run warm TX/2T2R header errors) and timing/WNS closure improved from `+0.207 ns` to **`+0.370 ns`**. Zynq SDK remains **`SDK_CMD_1.3_20261202_HOP`** (`OC_HOP_ENGINE_AXI` v1.1 + default FIR off) and CH32 bridge firmware remains **1.0.1** (from [v2026.11.08](https://github.com/Liren66/OmniCore-SDR-Firmware/releases/tag/v2026.11.08)). Companion host release: **[OmniCore Host 0.9.1](https://github.com/Liren66/OmniCore-SDR-Host/releases/tag/v0.9.1)** (hardware hopping requires 0.9.0+).
 
 | Component | Version | OmniCore Host required |
 |---|---|---|
-| Zynq `BOOT.bin` | v2026.12.02 (`CH32H417_IP` 1.3 + `OC_SYNC_AXI` 1.0 + `OC_HOP_ENGINE_AXI` 1.1) | **0.6.0 or later**; hardware hopping (`och_hop_*`, `hop_sweep`, `hop_benchmark`) needs **0.9.0+** (0.9.1 recommended) |
+| Zynq `BOOT.bin` | v2026.12.03 (`CH32H417_IP` 1.3 + `OC_SYNC_AXI` 1.0 + `OC_HOP_ENGINE_AXI` 1.1) | **0.6.0 or later**; hardware hopping (`och_hop_*`, `hop_sweep`, `hop_benchmark`) needs **0.9.0+** (0.9.1 recommended) |
 | CH32 bridge | 1.0.1 | USB update needs 0.5.0 or later; reading USB-C current on every query needs 0.7.1 |
 
 If you need the old behavior (OCH 0.5.x), use v2026.11.03. Past releases and their matching versions are in the [changelog](docs/changelog.md).

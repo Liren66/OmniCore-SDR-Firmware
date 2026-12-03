@@ -178,6 +178,8 @@
 	// ------------------------------------------------------------------
 	reg [31:0] slv_reg0, slv_reg1;
 	reg [31:0] r_tset_lo, r_tset_hi, r_tctrl, r_rxt_lo, r_rxt_hi, r_rxn, r_rxcmd;
+	reg [4:0]  r_idelay_tap;
+	reg        r_idelay_ld_d1, r_idelay_ld;
 	function [31:0] merge;
 		input [31:0] old;
 		input [31:0] nw;
@@ -192,19 +194,25 @@
 	  if (!S_AXI_ARESETN) begin
 	    slv_reg0 <= 0; slv_reg1 <= 0; r_tset_lo <= 0; r_tset_hi <= 0; r_tctrl <= 0;
 	    r_rxt_lo <= 0; r_rxt_hi <= 0; r_rxn <= 0; r_rxcmd <= 0;
-	  end else if (slv_reg_wren) begin
-	    case (waddr)
-	      5'd0:  slv_reg0  <= merge(slv_reg0,  wdata_full, S_AXI_WSTRB);
-	      5'd1:  slv_reg1  <= merge(slv_reg1,  wdata_full, S_AXI_WSTRB);
-	      5'd4:  r_tset_lo <= merge(r_tset_lo, wdata_full, S_AXI_WSTRB);
-	      5'd5:  r_tset_hi <= merge(r_tset_hi, wdata_full, S_AXI_WSTRB);
-	      5'd6:  r_tctrl   <= wdata_full;
-	      5'd12: r_rxt_lo  <= merge(r_rxt_lo,  wdata_full, S_AXI_WSTRB);
-	      5'd13: r_rxt_hi  <= merge(r_rxt_hi,  wdata_full, S_AXI_WSTRB);
-	      5'd14: r_rxn     <= merge(r_rxn,     wdata_full, S_AXI_WSTRB);
-	      5'd15: r_rxcmd   <= wdata_full;
-	      default: ;
-	    endcase
+	    r_idelay_tap <= 5'd24; r_idelay_ld_d1 <= 1'b0; r_idelay_ld <= 1'b0;
+	  end else begin
+	    r_idelay_ld_d1 <= slv_reg_wren && (waddr == 5'd23);
+	    r_idelay_ld <= r_idelay_ld_d1;
+	    if (slv_reg_wren) begin
+	      case (waddr)
+	        5'd0:  slv_reg0     <= merge(slv_reg0,  wdata_full, S_AXI_WSTRB);
+	        5'd1:  slv_reg1     <= merge(slv_reg1,  wdata_full, S_AXI_WSTRB);
+	        5'd4:  r_tset_lo    <= merge(r_tset_lo, wdata_full, S_AXI_WSTRB);
+	        5'd5:  r_tset_hi    <= merge(r_tset_hi, wdata_full, S_AXI_WSTRB);
+	        5'd6:  r_tctrl      <= wdata_full;
+	        5'd12: r_rxt_lo     <= merge(r_rxt_lo,  wdata_full, S_AXI_WSTRB);
+	        5'd13: r_rxt_hi     <= merge(r_rxt_hi,  wdata_full, S_AXI_WSTRB);
+	        5'd14: r_rxn        <= merge(r_rxn,     wdata_full, S_AXI_WSTRB);
+	        5'd15: r_rxcmd      <= wdata_full;
+	        5'd23: r_idelay_tap <= wdata_full[4:0];
+	        default: ;
+	      endcase
+	    end
 	  end
 	end
 	wire time_cmd_start = slv_reg_wren && (waddr == 5'd6);
@@ -242,11 +250,6 @@
 	wire evt_empty;
 	wire [95:0] evt_word;
 	wire [15:0] frame_status;
-	wire [15:0] fsm_dac_i0, fsm_dac_q0, fsm_dac_i1, fsm_dac_q1;
-	assign dac_data_i0_out = hop_tx_blank ? 16'd0 : fsm_dac_i0;
-	assign dac_data_q0_out = hop_tx_blank ? 16'd0 : fsm_dac_q0;
-	assign dac_data_i1_out = hop_tx_blank ? 16'd0 : fsm_dac_i1;
-	assign dac_data_q1_out = hop_tx_blank ? 16'd0 : fsm_dac_q1;
     CH32H417_Fsm CH32H417_Fsm_inst(
 		.ctrl_clk(S_AXI_ACLK),
 		.ctrl_resetn(S_AXI_ARESETN),
@@ -279,10 +282,11 @@
         .dac_valid_1(dac_valid_1),
         .dac_enable_0(dac_enable_0),
         .dac_enable_1(dac_enable_1),
-        .dac_data_i0_out(fsm_dac_i0),
-        .dac_data_q0_out(fsm_dac_q0),
-        .dac_data_i1_out(fsm_dac_i1),
-        .dac_data_q1_out(fsm_dac_q1),
+        .dac_data_i0_out(dac_data_i0_out),
+        .dac_data_q0_out(dac_data_q0_out),
+        .dac_data_i1_out(dac_data_i1_out),
+        .dac_data_q1_out(dac_data_q1_out),
+        .hop_tx_blank(hop_tx_blank),
 		.CH32H417_CTRL_REG0(slv_reg0),
 		.CH32H417_CTRL_REG1(slv_reg1),
 		.CH32H417_STATUS_REG0(status0),
@@ -295,7 +299,9 @@
 		.evt_pop(evt_pop),
 		.evt_empty(evt_empty),
 		.evt_word(evt_word),
-		.frame_status(frame_status)
+		.frame_status(frame_status),
+		.tx_idelay_tap(r_idelay_tap),
+		.tx_idelay_ld(r_idelay_ld)
     );
 
 	// ------------------------------------------------------------------
@@ -330,6 +336,7 @@
 	    5'd20: reg_data_out = snap_pps_count;
 	    5'd21: reg_data_out = 32'h0103_0001;
 	    5'd22: reg_data_out = {16'd16368, 16'd16};
+	    5'd23: reg_data_out = {27'd0, r_idelay_tap};
 	    default: reg_data_out = 32'd0;
 	  endcase
 	end

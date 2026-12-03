@@ -112,7 +112,10 @@ save_bd_design
 make_wrapper -files $bd -top -force
 generate_target all $bd
 
+set_property strategy Flow_PerfOptimized_high [get_runs synth_1]
 set_property strategy Performance_ExplorePostRoutePhysOpt [get_runs impl_1]
+set_property STEPS.PLACE_DESIGN.TCL.PRE  $root/scripts/impl_overconstrain.tcl       [get_runs impl_1]
+set_property STEPS.ROUTE_DESIGN.TCL.POST $root/scripts/impl_clear_overconstrain.tcl [get_runs impl_1]
 reset_run synth_1
 launch_runs impl_1 -to_step write_bitstream -jobs $jobs
 wait_on_run impl_1

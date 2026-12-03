@@ -296,7 +296,7 @@
         <spirit:parameters>
           <spirit:parameter>
             <spirit:name>viewChecksum</spirit:name>
-            <spirit:value>4e9b7fa8</spirit:value>
+            <spirit:value>dce3aa04</spirit:value>
           </spirit:parameter>
         </spirit:parameters>
       </spirit:view>
@@ -312,7 +312,7 @@
         <spirit:parameters>
           <spirit:parameter>
             <spirit:name>viewChecksum</spirit:name>
-            <spirit:value>4e9b7fa8</spirit:value>
+            <spirit:value>dce3aa04</spirit:value>
           </spirit:parameter>
         </spirit:parameters>
       </spirit:view>
@@ -980,14 +980,14 @@
       <xilinx:displayName>OmniCore 10k hops/s FDD Frequency Hopping Engine</xilinx:displayName>
       <xilinx:definitionSource>package_project</xilinx:definitionSource>
       <xilinx:vendorDisplayName>OmniCore</xilinx:vendorDisplayName>
-      <xilinx:coreRevision>2</xilinx:coreRevision>
-      <xilinx:coreCreationDateTime>2026-12-02T09:58:51Z</xilinx:coreCreationDateTime>
+      <xilinx:coreRevision>5</xilinx:coreRevision>
+      <xilinx:coreCreationDateTime>2026-12-02T22:52:30Z</xilinx:coreCreationDateTime>
     </xilinx:coreExtensions>
     <xilinx:packagingInfo>
       <xilinx:xilinxVersion>2018.3</xilinx:xilinxVersion>
       <xilinx:checksum xilinx:scope="busInterfaces" xilinx:value="515a6762"/>
       <xilinx:checksum xilinx:scope="memoryMaps" xilinx:value="509d916e"/>
-      <xilinx:checksum xilinx:scope="fileGroups" xilinx:value="6301761a"/>
+      <xilinx:checksum xilinx:scope="fileGroups" xilinx:value="5ec5a6a7"/>
       <xilinx:checksum xilinx:scope="ports" xilinx:value="c5807a44"/>
       <xilinx:checksum xilinx:scope="hdlParameters" xilinx:value="bb542446"/>
       <xilinx:checksum xilinx:scope="parameters" xilinx:value="e21aff41"/>
