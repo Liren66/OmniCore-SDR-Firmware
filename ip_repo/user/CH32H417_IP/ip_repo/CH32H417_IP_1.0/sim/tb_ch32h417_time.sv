@@ -185,6 +185,16 @@ module tb;
         return h;
     endfunction
 
+    function automatic byte unsigned round12to8(input bit [11:0] s);
+        byte unsigned hi;
+        bit [3:0] lo;
+        bit inc;
+        hi = s[11:4];
+        lo = s[3:0];
+        inc = (lo > 4'd8) || ((lo == 4'd8) && hi[0]);
+        return (inc && (hi != 8'h7F)) ? byte'(hi + 8'd1) : hi;
+    endfunction
+
     // mode: 0 dual12, 1 single12, 2 iq8
     longint off = 0; bit off_known = 0;
     task automatic check_payload(const ref block_t w, input hdr_t h, input int mode);
@@ -197,8 +207,9 @@ module tb;
             for (int j = 0; j < fb; j++) b[j] = wbyte(w, k * fb + j);
             if (mode == 2) begin
                 e = h.t + k - off;
-                if (b[0] != e[11:4] || b[1] != e[23:16] || b[2] != ((e[11:0] ^ 12'hA5A) >> 4) ||
-                    b[3] != ((e[23:12] ^ 12'h5A5) >> 4)) bad++;
+                if (b[0] != round12to8(e[11:0]) || b[1] != round12to8(e[23:12]) ||
+                    b[2] != round12to8(e[11:0] ^ 12'hA5A) ||
+                    b[3] != round12to8(e[23:12] ^ 12'h5A5)) bad++;
                 continue;
             end
             i0 = {b[0], b[1][7:4]}; q0 = {b[1][3:0], b[2]};

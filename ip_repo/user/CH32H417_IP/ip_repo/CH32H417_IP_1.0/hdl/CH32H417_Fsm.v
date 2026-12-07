@@ -116,6 +116,18 @@ module CH32H417_Fsm (
             swap32 = {x[7:0],x[15:8],x[23:16],x[31:24]};
         end
     endfunction
+    function [7:0] round12to8;
+        input [11:0] s;
+        reg [7:0] hi;
+        reg [3:0] lo;
+        reg inc;
+        begin
+            hi = s[11:4];
+            lo = s[3:0];
+            inc = (lo > 4'd8) || ((lo == 4'd8) && hi[0]);
+            round12to8 = (inc && (hi != 8'h7F)) ? (hi + 8'd1) : hi;
+        end
+    endfunction
     localparam [31:0] TRAIN_PRBS_SEED = 32'h5A3C_A5C3;
     function [31:0] xorshift32;
         input [31:0] s;
@@ -1214,7 +1226,7 @@ module CH32H417_Fsm (
     wire wtag_wen = !train_tx_en_u && tx_take && (wr_cycle == 13'd5);
     wire [47:0] rx_iq8_frame = (rx_phase == 0) ? rx_dout[95:48] : rx_dout[47:0];
     wire [31:0] rx_word = iq8_active_u ?
-        {rx_iq8_frame[47:40],rx_iq8_frame[35:28],rx_iq8_frame[23:16],rx_iq8_frame[11:4]} :
+        {round12to8(rx_iq8_frame[47:36]),round12to8(rx_iq8_frame[35:24]),round12to8(rx_iq8_frame[23:12]),round12to8(rx_iq8_frame[11:0])} :
         ((rx_phase == 0) ? rx_dout[95:64] :
          (rx_phase == 1) ? rx_dout[63:32] : rx_dout[31:0]);
     // Bus word bits [7:0] are the first byte in the CH32 little-endian buffer:

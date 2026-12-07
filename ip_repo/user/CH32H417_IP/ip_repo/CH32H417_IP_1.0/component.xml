@@ -1655,7 +1655,7 @@
         <xilinx:taxonomy>AXI_Peripheral</xilinx:taxonomy>
       </xilinx:taxonomies>
       <xilinx:displayName>CH32H417_IP_v1.3</xilinx:displayName>
-      <xilinx:coreRevision>15</xilinx:coreRevision>
+      <xilinx:coreRevision>16</xilinx:coreRevision>
       <xilinx:coreCreationDateTime>2026-12-03T03:39:42Z</xilinx:coreCreationDateTime>
       <xilinx:tags>
         <xilinx:tag xilinx:name="ui.data.coregen.dd@113a7412_ARCHIVE_LOCATION">C:/Users/ABC20/Desktop/AD9361_TEST/CH32H417_IP/ip_repo/CH32H417_IP_1.0</xilinx:tag>

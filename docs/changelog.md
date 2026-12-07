@@ -6,6 +6,7 @@
 
 | 发布 | FPGA `CH32H417_IP` | SDK 标识 | CH32 桥接 | OmniCore Host |
 |---|---|---|---|---|
+| v2026.12.07 | 1.3（`0x01030002` rev16，RX IQ8 对称奇偶舍入 `round12to8` 消除 -45 dBFS 直流偏置）+ OC_SYNC_AXI 1.0 + **OC_HOP_ENGINE_AXI 1.1** | `SDK_CMD_1.3_20261202_HOP` | 1.0.1 | 0.6.0+；跳频 0.9.0+；`och uhsif-train` 1.0.1+；8-bit 零偏置收发推荐 **1.0.3+** |
 | v2026.12.03.1 | 1.3（`0x01030002`，逐位 IDELAYE2 训练 + RX PRBS-32）+ OC_SYNC_AXI 1.0 + **OC_HOP_ENGINE_AXI 1.1** | `SDK_CMD_1.3_20261202_HOP`（新增 `uhsif_train=1`） | 1.0.1 | 0.6.0+；跳频需 0.9.0+；`och uhsif-train` 需 **1.0.1+** |
 | v2026.12.03 | 1.3（`0x01030001`，IDELAYE2 校准 + 时序优化）+ OC_SYNC_AXI 1.0 + **OC_HOP_ENGINE_AXI 1.1** | `SDK_CMD_1.3_20261202_HOP` | 1.0.1 | 0.6.0 及以上；硬件跳频需 **0.9.0+**（推荐 **0.9.1**） |
 | v2026.12.02 | 1.3（`0x01030001`）+ OC_SYNC_AXI 1.0 + **OC_HOP_ENGINE_AXI 1.1** | `SDK_CMD_1.3_20261202_HOP` | 1.0.1 | 0.6.0 及以上；硬件跳频需 **0.9.0+**（推荐 **0.9.1**） |
@@ -17,6 +18,17 @@
 | v2026.10.29 / .1 | 1.1 | `SDK_CMD_1.0_20261026_VCXO` | 无版本号、无 Bootloader | 0.5.x 及以前 |
 
 `BOOT.bin` 与 OmniCore Host 必须按上表配套；CH32 桥接固件对数据内容透明，与 Zynq 固件版本无关。
+
+## v2026.12.07：RX `IQ8` 对称奇偶舍入（消除 8-bit 截断直流偏置峰）
+
+仅更新 `BOOT.bin` 中的 FPGA 位流（`CH32H417_IP` 1.3 `0x01030002` rev16）；Zynq no-OS 应用（`SDK_CMD_1.3_20261202_HOP`）与 CH32 桥接固件（`1.0.1`）均保持不变。若需同时消除 TX 发射端在 `8-bit` 模式下的截断本振泄露，请配套使用 **[OmniCore Host 1.0.3](https://github.com/Liren66/OmniCore-SDR-Host/releases/tag/v1.0.3)**（其他功能与 OCH 0.6.0+ 向下兼容）。
+
+- **根因与修复（`CH32H417_Fsm.v` `round12to8`）**：
+  - 原先 `iq8_active_u` 模式直接截取高 8 位 `[11:4]`（等价向 $-\infty$ 取整的地板截断），导致零均值热噪声在 `[-8..-1]` 全部塌缩到 `-1`、在 `[0..+7]` 塌缩到 `0`，从而在 RX 接收端产生固定约 `-0.45 ~ -0.5 LSB₈`（约 `-45 dBFS`、高出底噪 `+30 dB` 以上）的直流尖峰。
+  - 新增饱和奇偶舍入（round-half-to-even）函数 `round12to8(input [11:0] s)`：`[-8..+8]` 严格归零、`+2047` 饱和钳位不溢回，实现与实现后 `WNS = +0.037 ns`、`WHS = +0.029 ns`，CDC 保持全安全收敛。
+- **仿真与板上实测（`OMNICORE68AA950A`，`44 MS/s` 2T2R + 配套 OCH 1.0.3）**：
+  - `tb_ch32h417_time.sv`（更新 `mode == 2` IQ8 期望断言）Vivado `xsim` 仿真输出 `TB RESULT: PASS`。
+  - JTAG 加载实测：`och selftest` 全通过；`8-bit 61.44 MS/s 2T2R` 双向满速 0 溢出 / 0 欠流；`44 MS/s` 8-bit RX 纯噪声直流均值由 `(-0.45, -0.41) LSB₈`（`-46.4 dBFS`，`+30.4 dB` 尖峰）降至 `(+0.00, +0.00) LSB₈`（`-89.0 dBFS`，`+0.3 dB` 完全没入底噪）。
 
 ## v2026.12.03.1：CH32H417 UHSIF 逐位 IDELAYE2 自动训练与硬件 RX PRBS-32 校验
 

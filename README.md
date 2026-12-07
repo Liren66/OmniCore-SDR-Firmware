@@ -32,11 +32,11 @@ Modules, clocks, and interfaces are described in [docs/architecture.md](docs/arc
 
 ## Current release
 
-**[v2026.12.03.1](https://github.com/Liren66/OmniCore-SDR-Firmware/releases/tag/v2026.12.03.1)**: Updates both the FPGA bitstream (`CH32H417_IP` 1.3 `0x01030002`, `WNS = +0.293 ns`, `ZHOLD_DELAY = 0`) and Zynq SDK (`uhsif_train=1`) inside `BOOT.bin` with runtime global & per-bit `IDELAYE2` UHSIF TX training (preserving the verified power-on default tap `24` unless margin degrades, with zero Flash writes) and a hardware RX PRBS-32 test generator. CH32 bridge firmware remains **1.0.1** (from [v2026.11.08](https://github.com/Liren66/OmniCore-SDR-Firmware/releases/tag/v2026.11.08)). Companion host release: **[OmniCore Host 1.0.1](https://github.com/Liren66/OmniCore-SDR-Host/releases/tag/v1.0.1)** (UHSIF training `och uhsif-train` needs 1.0.1+; hardware hopping requires 0.9.0+).
+**[v2026.12.07](https://github.com/Liren66/OmniCore-SDR-Firmware/releases/tag/v2026.12.07)**: Updates the FPGA bitstream inside `BOOT.bin` (`CH32H417_IP` 1.3 `0x01030002` rev16, `WNS = +0.037 ns`, `WHS = +0.029 ns`) to replace RX `IQ8` floor truncation `[11:4]` with **saturated round-half-to-even (`round12to8`)**, eliminating the `-45 dBFS` (`+30 dB`) 8-bit RX DC spike at 0 Hz. Zynq SDK (`SDK_CMD_1.3_20261202_HOP`) and CH32 bridge firmware (**1.0.1**) are unchanged. Pair with **[OmniCore Host 1.0.3](https://github.com/Liren66/OmniCore-SDR-Host/releases/tag/v1.0.3)** to also eliminate TX 8-bit packing LO leakage (otherwise backward compatible with OCH 0.6.0+).
 
 | Component | Version | OmniCore Host required |
 |---|---|---|
-| Zynq `BOOT.bin` | v2026.12.03.1 (`CH32H417_IP` 1.3 `0x01030002` + `OC_SYNC_AXI` 1.0 + `OC_HOP_ENGINE_AXI` 1.1) | **0.6.0 or later**; hardware hopping needs **0.9.0+**; UHSIF training (`och uhsif-train`) needs **1.0.1+** |
+| Zynq `BOOT.bin` | v2026.12.07 (`CH32H417_IP` 1.3 `0x01030002` rev16 + `OC_SYNC_AXI` 1.0 + `OC_HOP_ENGINE_AXI` 1.1) | **0.6.0 or later**; hardware hopping needs **0.9.0+**; UHSIF training needs **1.0.1+**; zero-bias 8-bit IQ needs **1.0.3+** |
 | CH32 bridge | 1.0.1 | USB update needs 0.5.0 or later; reading USB-C current on every query needs 0.7.1 |
 
 If you need the old behavior (OCH 0.5.x), use v2026.11.03. Past releases and their matching versions are in the [changelog](docs/changelog.md).

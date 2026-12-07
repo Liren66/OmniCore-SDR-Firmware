@@ -31,11 +31,11 @@ OmniCore SDR 的板端固件与下载工具仓库。OmniCore SDR 是一块基于
 
 ## 当前版本
 
-**[v2026.12.03.1](https://github.com/Liren66/OmniCore-SDR-Firmware/releases/tag/v2026.12.03.1)**：更新 `BOOT.bin` 中的 FPGA 位流（`CH32H417_IP` 1.3 `0x01030002`，`WNS = +0.293 ns`、`ZHOLD_DELAY = 0`）与 Zynq SDK（新增 `uhsif_train=1`），支持运行时全局及逐位 `IDELAYE2` 自动校准（全部通过时保持已验证默认值 `24`，不写 Flash）与硬件 RX PRBS-32 校验；CH32 桥接固件保持 **1.0.1**（同 [v2026.11.08](https://github.com/Liren66/OmniCore-SDR-Firmware/releases/tag/v2026.11.08)）。配套上位机：**[OmniCore Host 1.0.1](https://github.com/Liren66/OmniCore-SDR-Host/releases/tag/v1.0.1)**（自动训练 `och uhsif-train` 需 1.0.1+；硬件跳频需 0.9.0+）。
+**[v2026.12.07](https://github.com/Liren66/OmniCore-SDR-Firmware/releases/tag/v2026.12.07)**：更新 `BOOT.bin` 中的 FPGA 位流（`CH32H417_IP` 1.3 `0x01030002` rev16，`WNS = +0.037 ns`、`WHS = +0.029 ns`），将 RX `IQ8`（12→8 位）压缩由 `[11:4]` 直接截断改为**对称奇偶舍入（round-half-to-even）+ 饱和**，根除 8-bit 接收时约 `-45 dBFS`（`+30 dB` 以上）的虚假 0 Hz 直流尖峰；Zynq SDK（`SDK_CMD_1.3_20261202_HOP`）与 CH32 桥接固件（**1.0.1**）保持不变。消除 8-bit 发射侧截断本振泄露需配合 **[OmniCore Host 1.0.3](https://github.com/Liren66/OmniCore-SDR-Host/releases/tag/v1.0.3)**（其余功能与 OCH 0.6.0+ 向下兼容）。
 
 | 组件 | 版本 | 需要的 OmniCore Host |
 |---|---|---|
-| Zynq `BOOT.bin` | v2026.12.03.1（`CH32H417_IP` 1.3 `0x01030002` + `OC_SYNC_AXI` 1.0 + `OC_HOP_ENGINE_AXI` 1.1） | **0.6.0 及以上**；硬件跳频需 **0.9.0+**；UHSIF 训练（`och uhsif-train`）需 **1.0.1+** |
+| Zynq `BOOT.bin` | v2026.12.07（`CH32H417_IP` 1.3 `0x01030002` rev16 + `OC_SYNC_AXI` 1.0 + `OC_HOP_ENGINE_AXI` 1.1） | **0.6.0 及以上**；硬件跳频需 **0.9.0+**；UHSIF 训练需 **1.0.1+**；8-bit 零直流偏置收发需 **1.0.3+** |
 | CH32 桥接 | 1.0.1 | USB 升级需 0.5.0 及以上；每次查询 USB-C 电流需 0.7.1 |
 
 需要旧行为（OCH 0.5.x）请使用 v2026.11.03。历次版本与配套关系见 [更新记录](docs/changelog.md)。
