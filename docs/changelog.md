@@ -6,7 +6,8 @@
 
 | 发布 | FPGA `CH32H417_IP` | SDK 标识 | CH32 桥接 | OmniCore Host |
 |---|---|---|---|---|
-| **v2026.12.25** | 1.3（`0x01030003`，全模式 IQ8 单通道 4096×96 FIFO + 1R1T 122.88 MS/s 超频）+ OC_SYNC_AXI 1.0 + **OC_HOP_ENGINE_AXI 1.1** | `SDK_CMD_1.4_20261225_OC122_IQ8ALL` | 1.0.1 | 0.6.0+；跳频 0.9.0+；UHSIF 训练 1.0.1+；全模式 IQ8 与 122.88 MS/s 1R1T 超频需 **1.1.0+** |
+| **v2026.12.25.1** | 1.3（`0x01030003`，位流不变）+ OC_SYNC_AXI 1.0 + **OC_HOP_ENGINE_AXI 1.1** | `SDK_CMD_1.4_20261225_OC122_IQ8ALL`（修复超频下宽带 BBF/TIA/TX2 与 `0x3F6` 保持） | 1.0.1 | 0.6.0+；跳频 0.9.0+；UHSIF 训练 1.0.1+；全模式 IQ8 与 122.88 MS/s 1R1T 超频推荐 **1.1.1** |
+| v2026.12.25 | 1.3（`0x01030003`，全模式 IQ8 单通道 4096×96 FIFO + 1R1T 122.88 MS/s 超频）+ OC_SYNC_AXI 1.0 + **OC_HOP_ENGINE_AXI 1.1** | `SDK_CMD_1.4_20261225_OC122_IQ8ALL` | 1.0.1 | 0.6.0+；跳频 0.9.0+；UHSIF 训练 1.0.1+；全模式 IQ8 与 122.88 MS/s 1R1T 超频需 **1.1.0+** |
 | v2026.12.07 | 1.3（`0x01030002` rev16，RX IQ8 对称奇偶舍入 `round12to8` 消除 -45 dBFS 直流偏置）+ OC_SYNC_AXI 1.0 + **OC_HOP_ENGINE_AXI 1.1** | `SDK_CMD_1.3_20261202_HOP` | 1.0.1 | 0.6.0+；跳频 0.9.0+；`och uhsif-train` 1.0.1+；8-bit 零偏置收发推荐 **1.0.3+** |
 | v2026.12.03.1 | 1.3（`0x01030002`，逐位 IDELAYE2 训练 + RX PRBS-32）+ OC_SYNC_AXI 1.0 + **OC_HOP_ENGINE_AXI 1.1** | `SDK_CMD_1.3_20261202_HOP`（新增 `uhsif_train=1`） | 1.0.1 | 0.6.0+；跳频需 0.9.0+；`och uhsif-train` 需 **1.0.1+** |
 | v2026.12.03 | 1.3（`0x01030001`，IDELAYE2 校准 + 时序优化）+ OC_SYNC_AXI 1.0 + **OC_HOP_ENGINE_AXI 1.1** | `SDK_CMD_1.3_20261202_HOP` | 1.0.1 | 0.6.0 及以上；硬件跳频需 **0.9.0+**（推荐 **0.9.1**） |
@@ -19,6 +20,19 @@
 | v2026.10.29 / .1 | 1.1 | `SDK_CMD_1.0_20261026_VCXO` | 无版本号、无 Bootloader | 0.5.x 及以前 |
 
 `BOOT.bin` 与 OmniCore Host 必须按上表配套；CH32 桥接固件对数据内容透明，与 Zynq 固件版本无关。
+
+## v2026.12.25.1：修复 `122.88 MS/s` 超频下宽带模拟 BBF / TIA / TX 二级滤波器保持
+
+仅更新 `BOOT.bin` 中的 Zynq no-OS 应用；FPGA 位流（`CH32H417_IP` 1.3 `0x01030003`）与 CH32 桥接固件（`1.0.1`）均保持不变。推荐配合 **[OmniCore Host 1.1.1](https://github.com/Liren66/OmniCore-SDR-Host/releases/tag/v1.1.1)** 使用。
+
+- **修复（`ad9361.c`、`sdr_fir.c`）**：
+  - `ad9361_update_rf_bandwidth()`、`ad9361_tx_quad_calib()`、`TX_QUAD_CAL` 与 `sdr_fir_program()` 在 `oc_122m_active` 时固定以 `56 MHz` 最宽基线校准（`0x0D0=0x57, 0x0D1=0x0C, 0x1DB=0x20`），结束后重应用 `ad9361_apply_oc_122m_regs(true)`（`0x0C2..0x0C6=0x9F, 0x0C7..0x0C9=0x00, 0x1E2=0x00, 0x3F6=0x03`），同时保留 `current_rx_bw_Hz`/`current_tx_bw_Hz` 供回读与退出恢复。
+  - `ad9361_bist_prbs()` 在 `oc_122m_active` 时保留 `0x3F6[1:0]=0x03`。
+- **板上实测（Windows 11 + USB 3.0 + OCH 1.1.1）**：
+  - 超频态下显式执行 `rx/tx_rf_bandwidth=28M,18M` 全部 22 个相关寄存器逐位不变。
+  - `och selftest`（`122.88 MS/s`）通过并保留 `0x3F6=0x03`。
+  - 3 s `1T1R 8-bit @ 122.88 MS/s`：`244.59 / 244.61 MB/s`，**0 溢出 / 0 欠流 / 0 错误**。
+  - 接收噪底 PSD（`122.88 MS/s`, 逻辑带宽 `18 MHz`）：`±5..±20 MHz` 平坦（`-0.99..+0.40 dB`），`±25 MHz` 仅 `-1.47 / -2.07 dB`，退出后干净恢复 `30.72 MS/s 2R2T bw=18M`（`0x3F6=0x00, 0x1DB=0x60, 0x0D0=0x56`）。
 
 ## v2026.12.25：全模式 8-bit USB IQ 与 AD9361 122.88 MS/s 1R1T 超频（SDK `SDK_CMD_1.4_20261225_OC122_IQ8ALL`）
 

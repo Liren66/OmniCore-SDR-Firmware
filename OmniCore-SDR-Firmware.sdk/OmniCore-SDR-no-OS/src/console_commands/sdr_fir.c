@@ -434,9 +434,15 @@ int sdr_fir_program(const SdrFirState *s)
     if (rc < 0) {
         return rc;
     }
-    rc = ad9361_update_rf_bandwidth(ad9361_phy, s->rx_bandwidth, s->tx_bandwidth);
+    rc = ad9361_update_rf_bandwidth(ad9361_phy,
+                                    want_oc ? 56000000U : s->rx_bandwidth,
+                                    want_oc ? 56000000U : s->tx_bandwidth);
     if (rc < 0) {
         return rc;
+    }
+    if (want_oc) {
+        ad9361_phy->current_rx_bw_Hz = s->rx_bandwidth;
+        ad9361_phy->current_tx_bw_Hz = s->tx_bandwidth;
     }
     if (want_oc) {
         rc = ad9361_apply_oc_122m_regs(ad9361_phy, true);

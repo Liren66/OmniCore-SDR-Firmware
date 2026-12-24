@@ -1218,6 +1218,8 @@ int32_t ad9361_bist_tone(struct ad9361_rf_phy *phy,
 		   BIST_MASK_CHANNEL_2_I_DATA | BIST_MASK_CHANNEL_2_Q_DATA;
 
 	reg1 = ((mask << 2) & reg_mask);
+	if (phy->oc_122m_active)
+		reg1 |= 0x03;
 	ad9361_spi_write(phy->spi, REG_BIST_AND_DATA_PORT_TEST_CONFIG, reg1);
 
 	phy->bist_config = reg;
@@ -3319,8 +3321,8 @@ static int ad9361_tx_quad_calib(struct ad9361_rf_phy *phy,
 
 	if (txnco_freq > (int64_t)(bw_rx / 4) || txnco_freq > (int64_t)(bw_tx / 4)) {
 		__ad9361_update_rf_bandwidth(phy,
-					     phy->current_rx_bw_Hz,
-					     phy->current_tx_bw_Hz);
+					     phy->oc_122m_active ? 56000000UL : phy->current_rx_bw_Hz,
+					     phy->oc_122m_active ? 56000000UL : phy->current_tx_bw_Hz);
 	}
 
 out_restore:
@@ -5760,8 +5762,11 @@ int32_t ad9361_do_calib_run(struct ad9361_rf_phy *phy, uint32_t cal,
 
 	switch (cal) {
 	case TX_QUAD_CAL:
-		ret = ad9361_tx_quad_calib(phy, phy->current_rx_bw_Hz / 2,
-					   phy->current_tx_bw_Hz / 2, arg);
+		ret = ad9361_tx_quad_calib(phy,
+					   (phy->oc_122m_active ? 56000000UL : phy->current_rx_bw_Hz) / 2,
+					   (phy->oc_122m_active ? 56000000UL : phy->current_tx_bw_Hz) / 2, arg);
+		if (ret >= 0 && phy->oc_122m_active)
+			ret = ad9361_apply_oc_122m_regs(phy, true);
 		break;
 	case RFDC_CAL:
 		ret = ad9361_rf_dc_offset_calib(phy,
@@ -5792,6 +5797,9 @@ int32_t ad9361_update_rf_bandwidth(struct ad9361_rf_phy *phy,
 {
 	int32_t ret, restore;
 
+	uint32_t cal_rx_bw = phy->oc_122m_active ? 56000000UL : rf_rx_bw;
+	uint32_t cal_tx_bw = phy->oc_122m_active ? 56000000UL : rf_tx_bw;
+
 	ret = ad9361_tracking_control(phy, false, false, false);
 	if (ret < 0) {
 		ad9361_tracking_control(phy, phy->bbdc_track_en,
@@ -5801,19 +5809,21 @@ int32_t ad9361_update_rf_bandwidth(struct ad9361_rf_phy *phy,
 
 	ad9361_ensm_force_state(phy, ENSM_STATE_ALERT);
 
-	ret = __ad9361_update_rf_bandwidth(phy, rf_rx_bw, rf_tx_bw);
+	ret = __ad9361_update_rf_bandwidth(phy, cal_rx_bw, cal_tx_bw);
 	if (ret < 0)
 		goto out_restore;
 
 	phy->current_rx_bw_Hz = rf_rx_bw;
 	phy->current_tx_bw_Hz = rf_tx_bw;
 
-	ret = ad9361_tx_quad_calib(phy, rf_rx_bw / 2, rf_tx_bw / 2, -1);
+	ret = ad9361_tx_quad_calib(phy, cal_rx_bw / 2, cal_tx_bw / 2, -1);
 
 out_restore:
 	/* Restore tracking and ENSM on calibration failure as well as success. */
 	restore = ad9361_tracking_control(phy, phy->bbdc_track_en,
 				      phy->rfdc_track_en, phy->quad_track_en);
+	if (ret >= 0 && restore >= 0 && phy->oc_122m_active)
+		ret = ad9361_apply_oc_122m_regs(phy, true);
 	ad9361_ensm_restore_prev_state(phy);
 
 	return ret < 0 ? ret : restore;

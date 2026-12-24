@@ -31,17 +31,15 @@ OmniCore SDR 的板端固件与下载工具仓库。OmniCore SDR 是一块基于
 
 ## 当前版本
 
-**[v2026.12.25](https://github.com/Liren66/OmniCore-SDR-Firmware/releases/tag/v2026.12.25)**：同时更新 `BOOT.bin` 中的 FPGA 位流（`CH32H417_IP` 1.3 **`0x01030003`**）与 Zynq no-OS 应用（**`SDK_CMD_1.4_20261225_OC122_IQ8ALL`**）；CH32 桥接固件（**1.0.1**）保持不变。使用全模式 IQ8 与 122.88 MS/s 1R1T 超频请配套 **[OmniCore Host 1.1.0](https://github.com/Liren66/OmniCore-SDR-Host/releases/tag/v1.1.0)**（其余功能与 OCH 0.6.0+ 向下兼容）：
-- **全模式 USB 3.0 8-bit IQ（`iq8_all_modes=1`）**：单通道 FIFO 深化（`ch417_std_adc_single` `24×16384 → 96×4096`，`ch417_std_dac_single` `96×4096 → 24×16384`），除双通道 `2R/2T/2T2R`（4092 帧/块）外，新增支持 `1R/1T/1T1R/2R1T/2T1R`（单通道 8184 样点/块）。
-- **AD9361 122.88 MS/s 1R1T 超频（`overclock_122m=1`）**：LVDS DDR 模式下自动切换 `MODE_1x1`（`DATA_CLK = 2×Fs = 245.76 MHz`，保持 `RX_FRAME_PULSE_MODE = 1` / `0x010 = 0xC8`，旁路 FIR，写入宽带 BBF 与 `0x3F6 = 0x03`，退出超频自动恢复 `0x00`）。
-- **Vivado 2018.3 时序与资源（`build_hop/`）**：**`WNS = +0.089 ns`、`TNS = 0.000 ns`**，**`WHS = +0.020 ns`、`THS = 0.000 ns`**，**`WPWS = +0.264 ns`**，0 违例、0 DRC 错误；LUT `18,991 / 53,200`（35.70%）、FF `33,532 / 106,400`（31.52%）、BRAM `109 / 140`（77.86%）、DSP `28 / 220`（12.73%）。
-- **验证结果**：Vivado `xsim` A–M 全段 **`TB RESULT: PASS`**；实机 `live_verify_all` **PASS（0 失败）**（6 种标准 SC8 回环 + 80/100/122.88 MS/s `ch1`/`ch2` 超频、40 MHz 内部 PPS 节拍精确对齐 `80,000,000` / `100,000,000` / `122,880,000`、回归切回 `2T2R 30.72 MS/s`）；`och bench` 5 s × 16 项 **16/16 PASS（0 溢出 / 0 欠流 / 0 错误）**；`hw_timestamp_test`（30.72 / 61.44 MS/s）**PASS（0 失败）**；MATLAB R2025a MEX 实机验证 **PASS**。
+**[v2026.12.25.1](https://github.com/Liren66/OmniCore-SDR-Firmware/releases/tag/v2026.12.25.1)**：仅更新 `BOOT.bin` 中的 Zynq no-OS 应用（**`SDK_CMD_1.4_20261225_OC122_IQ8ALL`**）；FPGA 位流（`CH32H417_IP` 1.3 `0x01030003`）与 CH32 桥接固件（**1.0.1**）与 `v2026.12.25` 相同。修复 `122.88 MS/s` `1R1T` 超频下模拟前端宽带 BBF 被覆盖的问题（推荐配合 **[OmniCore Host 1.1.1](https://github.com/Liren66/OmniCore-SDR-Host/releases/tag/v1.1.1)**）：
+- **超频期间宽带模拟 BBF / TIA / TX 二级滤波器保持（`v2026.12.25.1`）**：`ad9361_update_rf_bandwidth()`、`ad9361_tx_quad_calib()`、`TX_QUAD_CAL` 与 `sdr_fir_program()` 在 `oc_122m_active` 时固定以 `56 MHz` 最宽基线校准（`0x0D0=0x57, 0x0D1=0x0C, 0x1DB=0x20`）并重应用 `ad9361_apply_oc_122m_regs(true)`（`0x0C2..0x0C6=0x9F, 0x0C7..0x0C9=0x00, 0x1E2=0x00, 0x3F6=0x03`），`ad9361_bist_prbs()` 同时保留 `0x3F6[1:0]=0x03`；退出超频干净恢复逻辑带宽与 `0x3F6=0x00`。
+- **实机验证**：超频态下显式设置 `rx/tx_rf_bandwidth=28M,18M` 全部 22 个寄存器逐位不变；`och selftest` 通过并保留 `0x3F6=0x03`；3 s `1T1R 8-bit @ 122.88 MS/s` 吞吐 `244.59/244.61 MB/s`（0 OVF/UDF/ERR）；接收噪底 PSD 在 `±5..±20 MHz` 平坦（`~1 dB`），`±25 MHz` 仅 `-1.47/-2.07 dB`；退出干净恢复 `30.72 MS/s 2R2T bw=18M`。
 
-上一版本：**[v2026.12.07](https://github.com/Liren66/OmniCore-SDR-Firmware/releases/tag/v2026.12.07)**（`CH32H417_IP` 1.3 `0x01030002` rev16 `round12to8`，`WNS = +0.037 ns`、`WHS = +0.029 ns`，根除 8-bit 接收端约 `-45 dBFS` 虚假 0 Hz 直流尖峰）。
+上一版本：**[v2026.12.25](https://github.com/Liren66/OmniCore-SDR-Firmware/releases/tag/v2026.12.25)**（`CH32H417_IP` 1.3 **`0x01030003`**，全模式 IQ8 单通道 `4096×96` FIFO 与 `122.88 MS/s` `1R1T` 超频，`WNS = +0.089 ns`、`WHS = +0.020 ns`、`WPWS = +0.264 ns`，LUT `35.70%`、FF `31.52%`、BRAM `109/140`）。
 
 | 组件 | 版本 | 需要的 OmniCore Host |
 |---|---|---|
-| Zynq `BOOT.bin` | v2026.12.25（`CH32H417_IP` 1.3 `0x01030003` + `OC_SYNC_AXI` 1.0 + `OC_HOP_ENGINE_AXI` 1.1；`SDK_CMD_1.4_20261225_OC122_IQ8ALL`） | **0.6.0 及以上**；硬件跳频需 **0.9.0+**；UHSIF 训练需 **1.0.1+**；8-bit 零直流偏置收发需 **1.0.3+**；**全模式 IQ8 与 122.88 MS/s 1R1T 超频需 1.1.0+** |
+| Zynq `BOOT.bin` | v2026.12.25.1（`CH32H417_IP` 1.3 `0x01030003` + `OC_SYNC_AXI` 1.0 + `OC_HOP_ENGINE_AXI` 1.1；`SDK_CMD_1.4_20261225_OC122_IQ8ALL`） | **0.6.0 及以上**；硬件跳频需 **0.9.0+**；UHSIF 训练需 **1.0.1+**；8-bit 零直流偏置收发需 **1.0.3+**；**全模式 IQ8 与 122.88 MS/s 1R1T 超频需 1.1.0+（宽带 BBF 顺序修复推荐 1.1.1）** |
 | CH32 桥接 | 1.0.1 | USB 升级需 0.5.0 及以上；每次查询 USB-C 电流需 0.7.1 |
 
 需要旧行为（OCH 0.5.x）请使用 v2026.11.03。历次版本与配套关系见 [更新记录](docs/changelog.md)。
