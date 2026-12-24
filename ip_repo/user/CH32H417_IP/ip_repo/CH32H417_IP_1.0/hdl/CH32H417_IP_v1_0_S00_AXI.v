@@ -28,7 +28,7 @@
 // 0x48    EVT_TIME_LO       RO
 // 0x4C    EVT_TIME_HI       RO
 // 0x50    PPS_COUNT         RO      selected PPS edges counted
-// 0x54    VERSION           RO      0x0103_0002 (IP 1.3: framed, UHSIF PRBS-32 training)
+// 0x54    VERSION           RO      0x0103_0003 (IP 1.3: framed, UHSIF PRBS-32, all-mode IQ8)
 // 0x58    FRAME_INFO        RO      [15:0] header bytes 16, [31:16] payload bytes 16368
 // 0x5C    IDELAY_CTRL       RW      [4:0] tap (0..31), [13:8] lane (0..37), [15] lane_en (0=all)
 // 0x60    IDELAY_LANE_RD    RW      write [5:0] lane; read [13:8] lane, [4:0] tap
@@ -371,7 +371,7 @@
 	    5'd18: reg_data_out = evt_word[31:0];
 	    5'd19: reg_data_out = evt_word[63:32];
 	    5'd20: reg_data_out = snap_pps_count;
-	    5'd21: reg_data_out = 32'h0103_0002;
+	    5'd21: reg_data_out = 32'h0103_0003;
 	    5'd22: reg_data_out = {16'd16368, 16'd16};
 	    5'd23: reg_data_out = {27'd0, r_idelay_tap};
 	    5'd24: reg_data_out = {18'd0, r_idelay_rd_lane, 3'd0, r_lane_tap[r_idelay_rd_lane]};

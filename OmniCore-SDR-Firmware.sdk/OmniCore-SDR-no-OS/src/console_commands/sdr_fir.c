@@ -3,6 +3,7 @@
 #include "sdr_runtime.h"
 #include "sdr_correction.h"
 #include "sdr_external_lo.h"
+#include "dac_core.h"
 #include "console.h"
 #include "pps_monitor.h"
 #include <string.h>
@@ -151,9 +152,26 @@ int sdr_fir_validate(const SdrFirState *s)
     if (s->rx_clocks[0] != s->tx_clocks[0] || s->rx_clocks[0] < MIN_BBPLL_FREQ ||
         s->rx_clocks[0] > MAX_BBPLL_FREQ || s->rx_clocks[1] < MIN_ADC_CLK ||
         s->rx_clocks[1] > MAX_ADC_CLK || s->tx_clocks[1] > MAX_DAC_CLK ||
-        s->rx_clocks[5] != s->tx_clocks[5] || s->rx_clocks[5] > 61440000U ||
+        s->rx_clocks[5] != s->tx_clocks[5] || s->rx_clocks[5] > 122880000U ||
         ad9361_phy->rx_eq_2tx) {
         return -1;
+    }
+    if (s->rx_clocks[5] > 61440000U) {
+        if (s->rx_enabled || s->tx_enabled ||
+            sdr_state.rx_mask == 3 || sdr_state.tx_mask == 3 ||
+            !(ad9361_phy->pdata->port_ctrl.pp_conf[2] & LVDS_MODE)) {
+            return -1;
+        }
+        if (s->rx_clocks[1] != s->rx_clocks[5] * 4U ||
+            s->rx_clocks[2] != s->rx_clocks[5] * 2U ||
+            s->rx_clocks[3] != s->rx_clocks[2] ||
+            s->rx_clocks[4] != s->rx_clocks[5] ||
+            s->tx_clocks[1] != s->rx_clocks[5] * 2U ||
+            s->tx_clocks[2] != s->rx_clocks[5] ||
+            s->tx_clocks[3] != s->rx_clocks[5] ||
+            s->tx_clocks[4] != s->rx_clocks[5]) {
+            return -1;
+        }
     }
     if (!fir_ratio(s->rx_clocks[0], s->rx_clocks[1], 64)) {
         return -1;
@@ -195,9 +213,17 @@ static int fir_calculate(SdrFirState *s, uint32_t rate)
 {
     unsigned br = ad9361_phy->bypass_rx_fir, bt = ad9361_phy->bypass_tx_fir;
     unsigned rd = ad9361_phy->rx_fir_dec, ti = ad9361_phy->tx_fir_int;
+    bool old_rx2tx2 = ad9361_phy->pdata->rx2tx2;
     int rc;
-    if (!rate || rate > 61440000U) {
+    if (!rate || rate > 122880000U) {
         return -1;
+    }
+    if (rate > 61440000U) {
+        if (s->rx_enabled || s->tx_enabled ||
+            sdr_state.rx_mask == 3 || sdr_state.tx_mask == 3) {
+            return -1;
+        }
+        ad9361_phy->pdata->rx2tx2 = false;
     }
     ad9361_phy->bypass_rx_fir = !s->rx_enabled;
     ad9361_phy->bypass_tx_fir = !s->tx_enabled;
@@ -209,6 +235,7 @@ static int fir_calculate(SdrFirState *s, uint32_t rate)
     ad9361_phy->bypass_tx_fir = bt;
     ad9361_phy->rx_fir_dec = rd;
     ad9361_phy->tx_fir_int = ti;
+    ad9361_phy->pdata->rx2tx2 = old_rx2tx2;
     if (rc < 0 || s->rx_clocks[5] != rate || s->tx_clocks[5] != rate) {
         return -1;
     }
@@ -327,7 +354,69 @@ int sdr_fir_program(const SdrFirState *s)
 {
     uint32_t rx_clocks[6], tx_clocks[6];
     int rc;
+    bool want_oc = (s->rx_clocks[5] > 61440000U);
+    bool want_rx2tx2 = !want_oc;
+    unsigned want_rx_num = (sdr_state.rx_mask == 2) ? 2U : 1U;
+    unsigned want_tx_num = (sdr_state.tx_mask == 2) ? 2U : 1U;
+    bool mode_switch = (ad9361_phy->pdata->rx2tx2 != want_rx2tx2) ||
+                       (want_oc &&
+                        (ad9361_phy->pdata->rx1tx1_mode_use_rx_num != want_rx_num ||
+                         ad9361_phy->pdata->rx1tx1_mode_use_tx_num != want_tx_num));
+
     pps_monitor_nominal(0);
+    if (!want_oc && ad9361_phy->oc_122m_active) {
+        (void)ad9361_apply_oc_122m_regs(ad9361_phy, false);
+    }
+    if (mode_switch) {
+        uint64_t saved_rxlo = ad9361_from_clk(ad9361_phy->current_rx_lo_freq);
+        uint64_t saved_txlo = ad9361_from_clk(ad9361_phy->current_tx_lo_freq);
+        uint8_t saved_gc[2];
+        int32_t saved_gain[2] = {0, 0};
+        unsigned c;
+        if (!ad9361_phy->pdata->rx2tx2) {
+            unsigned cur_active = (ad9361_phy->pdata->rx1tx1_mode_use_rx_num == 2) ? 1U : 0U;
+            saved_gc[0] = ad9361_phy->agc_mode[0];
+            saved_gc[1] = ad9361_phy->agc_mode[0];
+            if (!saved_gc[0]) {
+                (void)ad9361_get_rx_rf_gain(ad9361_phy, 0, &saved_gain[cur_active]);
+            }
+        } else {
+            for (c = 0; c < 2; ++c) {
+                saved_gc[c] = ad9361_phy->agc_mode[c];
+                if (!saved_gc[c]) {
+                    (void)ad9361_get_rx_rf_gain(ad9361_phy, c, &saved_gain[c]);
+                }
+            }
+        }
+        ad9361_phy->pdata->rx_synth_freq = saved_rxlo;
+        ad9361_phy->pdata->tx_synth_freq = saved_txlo;
+        ad9361_phy->pdata->rf_rx_bandwidth_Hz = s->rx_bandwidth;
+        ad9361_phy->pdata->rf_tx_bandwidth_Hz = s->tx_bandwidth;
+        ad9361_phy->pdata->tx_atten = 89750;
+        ad9361_phy->pdata->rx1tx1_mode_use_rx_num = want_rx_num;
+        ad9361_phy->pdata->rx1tx1_mode_use_tx_num = want_tx_num;
+        ad9361_phy->oc_122m_active = false;
+        rc = ad9361_set_no_ch_mode(ad9361_phy, want_rx2tx2 ? MODE_2x2 : MODE_1x1);
+        if (rc < 0) {
+            return rc;
+        }
+        dac_init(ad9361_phy, DATA_SEL_ZERO);
+        rc = sdr_correction_restore();
+        if (rc < 0) {
+            return rc;
+        }
+        rc = sdr_external_lo_restore();
+        if (rc < 0) {
+            return rc;
+        }
+        for (c = 0; c < (want_rx2tx2 ? 2U : 1U); ++c) {
+            unsigned gc_idx = want_rx2tx2 ? c : (want_rx_num - 1U);
+            (void)ad9361_set_rx_gain_control_mode(ad9361_phy, c, saved_gc[gc_idx]);
+            if (!saved_gc[gc_idx]) {
+                (void)ad9361_set_rx_rf_gain(ad9361_phy, c, saved_gain[gc_idx]);
+            }
+        }
+    }
     ad9361_phy->bypass_rx_fir = !s->rx_enabled;
     ad9361_phy->bypass_tx_fir = !s->tx_enabled;
     ad9361_phy->filt_valid = 0;
@@ -349,9 +438,33 @@ int sdr_fir_program(const SdrFirState *s)
     if (rc < 0) {
         return rc;
     }
+    if (want_oc) {
+        rc = ad9361_apply_oc_122m_regs(ad9361_phy, true);
+        if (rc < 0) {
+            return rc;
+        }
+        /* Re-assert 1R1T channel selection in case BW/clock setup modified 0x002/0x003. */
+        {
+            int rctrl = ad9361_spi_read(ad9361_phy->spi, REG_RX_ENABLE_FILTER_CTRL);
+            int tctrl = ad9361_spi_read(ad9361_phy->spi, REG_TX_ENABLE_FILTER_CTRL);
+            if (rctrl < 0 || tctrl < 0)
+                return -1;
+            rc = ad9361_spi_write(ad9361_phy->spi, REG_RX_ENABLE_FILTER_CTRL,
+                                  ((unsigned)rctrl & ~RX_CHANNEL_ENABLE(3)) |
+                                      RX_CHANNEL_ENABLE(want_rx_num));
+            if (rc < 0)
+                return rc;
+            rc = ad9361_spi_write(ad9361_phy->spi, REG_TX_ENABLE_FILTER_CTRL,
+                                  ((unsigned)tctrl & ~TX_CHANNEL_ENABLE(3)) |
+                                      TX_CHANNEL_ENABLE(want_tx_num));
+            if (rc < 0)
+                return rc;
+        }
+    }
     if (!ad9361_phy->pdata->dig_interface_tune_fir_disable) {
-        rc = ad9361_dig_tune(
-            ad9361_phy, 0, (s->rx_enabled || s->tx_enabled) ? SKIP_STORE_RESULT : RESTORE_DEFAULT);
+        rc = ad9361_dig_tune(ad9361_phy, 0,
+                             (s->rx_enabled || s->tx_enabled || want_oc) ? SKIP_STORE_RESULT
+                                                                          : RESTORE_DEFAULT);
         if (rc < 0) {
             return rc;
         }

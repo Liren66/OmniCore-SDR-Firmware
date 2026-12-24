@@ -65,7 +65,7 @@ const command cmd_list[] = {
 	{"tx_lo_freq?", "Gets current TX LO frequency [MHz].", "tx_lo_freq?", get_tx_lo_freq, 0, 0, 0, 1},
 	{"tx_lo_freq=", "Sets the TX LO frequency [MHz].", "tx_lo_freq=2400.125", set_tx_lo_freq, 1, 70, 6000, 0},
 	{"tx_samp_freq?", "Gets current TX sampling frequency [Hz].", "tx_samp_freq?", get_tx_samp_freq, 0, 0, 0, 1},
-	{"tx_samp_freq=", "Sets the TX sampling frequency [Hz].", "tx_samp_freq=30720000", set_tx_samp_freq, 1, 1, 61440000, 1},
+	{"tx_samp_freq=", "Sets the TX sampling frequency [Hz].", "tx_samp_freq=30720000", set_tx_samp_freq, 1, 1, 122880000, 1},
 	{"tx_rf_bandwidth?", "Gets current TX RF bandwidth [Hz].", "tx_rf_bandwidth?", get_tx_rf_bandwidth, 0, 0, 0, 1},
 	{"tx_rf_bandwidth=", "Sets the TX RF bandwidth [Hz].", "tx_rf_bandwidth=18000000", set_tx_rf_bandwidth, 1, 1, 56000000, 1},
 	{"tx1_attenuation?", "Gets current TX1 attenuation [mdB].", "tx1_attenuation?", get_tx1_attenuation, 0, 0, 0, 1},
@@ -77,7 +77,7 @@ const command cmd_list[] = {
 	{"rx_lo_freq?", "Gets current RX LO frequency [MHz].", "rx_lo_freq?", get_rx_lo_freq, 0, 0, 0, 1},
 	{"rx_lo_freq=", "Sets the RX LO frequency [MHz].", "rx_lo_freq=2400.125", set_rx_lo_freq, 1, 70, 6000, 0},
 	{"rx_samp_freq?", "Gets current RX sampling frequency [Hz].", "rx_samp_freq?", get_rx_samp_freq, 0, 0, 0, 1},
-	{"rx_samp_freq=", "Sets the RX sampling frequency [Hz].", "rx_samp_freq=30720000", set_rx_samp_freq, 1, 1, 61440000, 1},
+	{"rx_samp_freq=", "Sets the RX sampling frequency [Hz].", "rx_samp_freq=30720000", set_rx_samp_freq, 1, 1, 122880000, 1},
 	{"rx_rf_bandwidth?", "Gets current RX RF bandwidth [Hz].", "rx_rf_bandwidth?", get_rx_rf_bandwidth, 0, 0, 0, 1},
 	{"rx_rf_bandwidth=", "Sets the RX RF bandwidth [Hz].", "rx_rf_bandwidth=18000000", set_rx_rf_bandwidth, 1, 1, 56000000, 1},
 	{"rx1_gc_mode?", "Gets current RX1 GC mode.", "rx1_gc_mode?", get_rx1_gc_mode, 0, 0, 0, 1},
@@ -495,12 +495,31 @@ void set_rx_rf_bandwidth(double* param, char param_no) // "rx_rf_bandwidth=" com
  *
  * @return None.
 *******************************************************************************/
+static uint8_t cached_gc_mode[2] = {2, 2};
+static int32_t cached_rf_gain[2] = {30, 30};
+
+static int active_rx_idx_1r1t(void)
+{
+	return (ad9361_phy->pdata->rx1tx1_mode_use_rx_num == 2) ? 1 : 0;
+}
+
 void get_rx1_gc_mode(double* param, char param_no) // "rx1_gc_mode?" command
 {
     if (!validate_arguments("rx1_gc_mode?", param, param_no)) return;
 	uint8_t gc_mode;
 
+	if (!ad9361_phy->pdata->rx2tx2) {
+		if (active_rx_idx_1r1t() != 0) {
+			console_print("rx1_gc_mode=%d\n", cached_gc_mode[0]);
+			return;
+		}
+		if (report_api_error(ad9361_get_rx_gain_control_mode(ad9361_phy, 0, &gc_mode))) return;
+		cached_gc_mode[0] = gc_mode;
+		console_print("rx1_gc_mode=%d\n", gc_mode);
+		return;
+	}
 	if (report_api_error(ad9361_get_rx_gain_control_mode(ad9361_phy, 0, &gc_mode))) return;
+	cached_gc_mode[0] = gc_mode;
 	console_print("rx1_gc_mode=%d\n", gc_mode);
 }
 
@@ -517,6 +536,11 @@ void set_rx1_gc_mode(double* param, char param_no) // "rx1_gc_mode=" command
 	if(param_no >= 1)
 	{
 		gc_mode = param[0];
+		cached_gc_mode[0] = gc_mode;
+		if (!ad9361_phy->pdata->rx2tx2 && active_rx_idx_1r1t() != 0) {
+			console_print("rx1_gc_mode=%d\n", gc_mode);
+			return;
+		}
 		if (report_api_error(ad9361_set_rx_gain_control_mode(ad9361_phy, 0, gc_mode))) return;
 		console_print("rx1_gc_mode=%d\n", gc_mode);
 	}
@@ -534,7 +558,18 @@ void get_rx2_gc_mode(double* param, char param_no) // "rx2_gc_mode?" command
     if (!validate_arguments("rx2_gc_mode?", param, param_no)) return;
 	uint8_t gc_mode;
 
+	if (!ad9361_phy->pdata->rx2tx2) {
+		if (active_rx_idx_1r1t() != 1) {
+			console_print("rx2_gc_mode=%d\n", cached_gc_mode[1]);
+			return;
+		}
+		if (report_api_error(ad9361_get_rx_gain_control_mode(ad9361_phy, 0, &gc_mode))) return;
+		cached_gc_mode[1] = gc_mode;
+		console_print("rx2_gc_mode=%d\n", gc_mode);
+		return;
+	}
 	if (report_api_error(ad9361_get_rx_gain_control_mode(ad9361_phy, 1, &gc_mode))) return;
+	cached_gc_mode[1] = gc_mode;
 	console_print("rx2_gc_mode=%d\n", gc_mode);
 }
 
@@ -551,6 +586,16 @@ void set_rx2_gc_mode(double* param, char param_no) // "rx2_gc_mode=" command
 	if(param_no >= 1)
 	{
 		gc_mode = param[0];
+		cached_gc_mode[1] = gc_mode;
+		if (!ad9361_phy->pdata->rx2tx2) {
+			if (active_rx_idx_1r1t() != 1) {
+				console_print("rx2_gc_mode=%d\n", gc_mode);
+				return;
+			}
+			if (report_api_error(ad9361_set_rx_gain_control_mode(ad9361_phy, 0, gc_mode))) return;
+			console_print("rx2_gc_mode=%d\n", gc_mode);
+			return;
+		}
 		if (report_api_error(ad9361_set_rx_gain_control_mode(ad9361_phy, 1, gc_mode))) return;
 		console_print("rx2_gc_mode=%d\n", gc_mode);
 	}
@@ -568,7 +613,18 @@ void get_rx1_rf_gain(double* param, char param_no) // "rx1_rf_gain?" command
     if (!validate_arguments("rx1_rf_gain?", param, param_no)) return;
 	int32_t gain_db;
 
+	if (!ad9361_phy->pdata->rx2tx2) {
+		if (active_rx_idx_1r1t() != 0) {
+			console_print("rx1_rf_gain=%ld\n", (long)cached_rf_gain[0]);
+			return;
+		}
+		if (report_api_error(ad9361_get_rx_rf_gain(ad9361_phy, 0, &gain_db))) return;
+		cached_rf_gain[0] = gain_db;
+		console_print("rx1_rf_gain=%ld\n", (long)gain_db);
+		return;
+	}
 	if (report_api_error(ad9361_get_rx_rf_gain (ad9361_phy, 0, &gain_db))) return;
+	cached_rf_gain[0] = gain_db;
 	console_print("rx1_rf_gain=%ld\n", (long)gain_db);
 }
 
@@ -585,6 +641,11 @@ void set_rx1_rf_gain(double* param, char param_no) // "rx1_rf_gain=" command
 	if(param_no >= 1)
 	{
 		gain_db = param[0];
+		cached_rf_gain[0] = gain_db;
+		if (!ad9361_phy->pdata->rx2tx2 && active_rx_idx_1r1t() != 0) {
+			console_print("rx1_rf_gain=%ld\n", (long)gain_db);
+			return;
+		}
 		if (report_api_error(ad9361_set_rx_rf_gain (ad9361_phy, 0, gain_db))) return;
 		console_print("rx1_rf_gain=%ld\n", (long)gain_db);
 	}
@@ -602,7 +663,18 @@ void get_rx2_rf_gain(double* param, char param_no) // "rx2_rf_gain?" command
     if (!validate_arguments("rx2_rf_gain?", param, param_no)) return;
 	int32_t gain_db;
 
+	if (!ad9361_phy->pdata->rx2tx2) {
+		if (active_rx_idx_1r1t() != 1) {
+			console_print("rx2_rf_gain=%ld\n", (long)cached_rf_gain[1]);
+			return;
+		}
+		if (report_api_error(ad9361_get_rx_rf_gain(ad9361_phy, 0, &gain_db))) return;
+		cached_rf_gain[1] = gain_db;
+		console_print("rx2_rf_gain=%ld\n", (long)gain_db);
+		return;
+	}
 	if (report_api_error(ad9361_get_rx_rf_gain (ad9361_phy, 1, &gain_db))) return;
+	cached_rf_gain[1] = gain_db;
 	console_print("rx2_rf_gain=%ld\n", (long)gain_db);
 }
 
@@ -619,6 +691,16 @@ void set_rx2_rf_gain(double* param, char param_no) // "rx2_rf_gain=" command
 	if(param_no >= 1)
 	{
 		gain_db = param[0];
+		cached_rf_gain[1] = gain_db;
+		if (!ad9361_phy->pdata->rx2tx2) {
+			if (active_rx_idx_1r1t() != 1) {
+				console_print("rx2_rf_gain=%ld\n", (long)gain_db);
+				return;
+			}
+			if (report_api_error(ad9361_set_rx_rf_gain(ad9361_phy, 0, gain_db))) return;
+			console_print("rx2_rf_gain=%ld\n", (long)gain_db);
+			return;
+		}
 		if (report_api_error(ad9361_set_rx_rf_gain (ad9361_phy, 1, gain_db))) return;
 		console_print("rx2_rf_gain=%ld\n", (long)gain_db);
 	}

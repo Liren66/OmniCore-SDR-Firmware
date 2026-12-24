@@ -103,12 +103,15 @@ int CH32H417_IP_Configure(CH32H417_IP *ip, u32 config)
     if (!valid_instance(ip) || (config & ~CH32H417_IP_CONFIG_MASK) ||
         ((config & CH32H417_IP_TX_RUN) && !(config & CH32H417_IP_TX_EN)))
         return CH32H417_IP_INVALID;
-    if ((config & CH32H417_IP_IQ8) &&
-        (((config & (CH32H417_IP_RX_DUAL | CH32H417_IP_TX_DUAL)) !=
-          (CH32H417_IP_RX_DUAL | CH32H417_IP_TX_DUAL)) ||
-         !(CH32H417_IP_mReadReg(ip->BaseAddress, CH32H417_IP_STATUS0) &
-           CH32H417_IP_IQ8_CAPABLE)))
-        return CH32H417_IP_INVALID;
+    if (config & CH32H417_IP_IQ8) {
+        u32 s0 = CH32H417_IP_mReadReg(ip->BaseAddress, CH32H417_IP_STATUS0);
+        if (!(s0 & CH32H417_IP_IQ8_CAPABLE))
+            return CH32H417_IP_INVALID;
+        if (CH32H417_IP_Version(ip) < 0x01030003U &&
+            ((config & (CH32H417_IP_RX_DUAL | CH32H417_IP_TX_DUAL)) !=
+             (CH32H417_IP_RX_DUAL | CH32H417_IP_TX_DUAL)))
+            return CH32H417_IP_INVALID;
+    }
     /* IP 1.3 is framed only: bit 8 is reserved and ignored. */
     config &= ~CH32H417_IP_FRAMED;
     if ((config & CH32H417_IP_RX_TIMED) &&

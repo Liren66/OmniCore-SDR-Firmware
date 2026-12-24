@@ -6,15 +6,17 @@
 
 static uint64_t expected_q16;
 
-/* Exact DATA_CLK in Q16 Hz from the BBPLL words: 4 * BB_REF * (N + F / M) / D.
+/* Exact DATA_CLK in Q16 Hz from the BBPLL words: M * BB_REF * (N + F / M_mod) / D,
+ * where M=4 for 2R2T LVDS and M=2 for 1R1T LVDS.
  * clk_get_rate() truncates a fractional BBPLL (30.72 Msps from 40 MHz is
  * fractional), which would bias the PA4 loop by up to about 1 ppb. D is the
  * integer BBPLL -> RX_SAMPL divider chain. Returns 0 if inconsistent. */
-static uint64_t data_clk_q16(uint32_t hz)
+static uint64_t data_clk_q16(uint32_t hz, unsigned mult)
 {
     uint8_t buf[4];
     uint32_t ref, bbpll, rx, div;
     uint64_t num, den, q;
+    unsigned shift = (mult == 2U) ? 17U : 18U;
     int rc;
     /* Runs from the idle loop right after a clock change, exactly when the
      * host sends its next command: keep the console FIFO drained (polled
@@ -40,23 +42,26 @@ static uint64_t data_clk_q16(uint32_t hz)
     num = (uint64_t)ref * ((uint64_t)buf[0] * BBPLL_MODULUS +
                            (((uint32_t)buf[3] << 16) | ((uint32_t)buf[2] << 8) | buf[1]));
     den = (uint64_t)BBPLL_MODULUS * div;
-    /* 4 * 65536 = 2^18; the remainder term stays below 2^50. */
-    q = ((num / den) << 18) + (((num % den) << 18) / den);
+    /* mult * 65536 = 2^18 (2R2T) or 2^17 (1R1T); the remainder term stays below 2^50. */
+    q = ((num / den) << shift) + (((num % den) << shift) / den);
     return (q >> 16) + 1U < hz || (q >> 16) > hz + 1U ? 0 : q;
 }
 
 /* This board clocks the PPS counter from the un-divided LVDS DATA_CLK.
- * As in ad9361_validate_trx_clock_chain(), physical 2R2T LVDS is 4 * Fs.
+ * As in ad9361_validate_trx_clock_chain(), physical 2R2T LVDS is 4 * Fs
+ * and physical 1R1T LVDS is 2 * Fs.
  * USB channel masks do not change the physical AD9361 port mode. */
 void sdr_pps_refresh(void)
 {
     uint32_t hz = 0;
-    if (sdr_state.rf_ready && ad9361_phy && ad9361_phy->pdata->rx2tx2 &&
+    unsigned mult = 0;
+    if (sdr_state.rf_ready && ad9361_phy &&
         (ad9361_phy->pdata->port_ctrl.pp_conf[2] & LVDS_MODE)) {
-        hz = 4U * clk_get_rate(ad9361_phy, ad9361_phy->ref_clk_scale[RX_SAMPL_CLK]);
+        mult = ad9361_phy->pdata->rx2tx2 ? 4U : 2U;
+        hz = mult * clk_get_rate(ad9361_phy, ad9361_phy->ref_clk_scale[RX_SAMPL_CLK]);
     }
     if (pps_monitor_nominal(hz)) {
-        expected_q16 = hz ? data_clk_q16(hz) : 0;
+        expected_q16 = hz ? data_clk_q16(hz, mult) : 0;
         if (hz && !expected_q16) {
             expected_q16 = (uint64_t)hz << 16;
         }

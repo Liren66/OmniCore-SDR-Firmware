@@ -6,6 +6,7 @@
 
 | 发布 | FPGA `CH32H417_IP` | SDK 标识 | CH32 桥接 | OmniCore Host |
 |---|---|---|---|---|
+| **v2026.12.25** | 1.3（`0x01030003`，全模式 IQ8 单通道 4096×96 FIFO + 1R1T 122.88 MS/s 超频）+ OC_SYNC_AXI 1.0 + **OC_HOP_ENGINE_AXI 1.1** | `SDK_CMD_1.4_20261225_OC122_IQ8ALL` | 1.0.1 | 0.6.0+；跳频 0.9.0+；UHSIF 训练 1.0.1+；全模式 IQ8 与 122.88 MS/s 1R1T 超频需 **1.1.0+** |
 | v2026.12.07 | 1.3（`0x01030002` rev16，RX IQ8 对称奇偶舍入 `round12to8` 消除 -45 dBFS 直流偏置）+ OC_SYNC_AXI 1.0 + **OC_HOP_ENGINE_AXI 1.1** | `SDK_CMD_1.3_20261202_HOP` | 1.0.1 | 0.6.0+；跳频 0.9.0+；`och uhsif-train` 1.0.1+；8-bit 零偏置收发推荐 **1.0.3+** |
 | v2026.12.03.1 | 1.3（`0x01030002`，逐位 IDELAYE2 训练 + RX PRBS-32）+ OC_SYNC_AXI 1.0 + **OC_HOP_ENGINE_AXI 1.1** | `SDK_CMD_1.3_20261202_HOP`（新增 `uhsif_train=1`） | 1.0.1 | 0.6.0+；跳频需 0.9.0+；`och uhsif-train` 需 **1.0.1+** |
 | v2026.12.03 | 1.3（`0x01030001`，IDELAYE2 校准 + 时序优化）+ OC_SYNC_AXI 1.0 + **OC_HOP_ENGINE_AXI 1.1** | `SDK_CMD_1.3_20261202_HOP` | 1.0.1 | 0.6.0 及以上；硬件跳频需 **0.9.0+**（推荐 **0.9.1**） |
@@ -18,6 +19,22 @@
 | v2026.10.29 / .1 | 1.1 | `SDK_CMD_1.0_20261026_VCXO` | 无版本号、无 Bootloader | 0.5.x 及以前 |
 
 `BOOT.bin` 与 OmniCore Host 必须按上表配套；CH32 桥接固件对数据内容透明，与 Zynq 固件版本无关。
+
+## v2026.12.25：全模式 8-bit USB IQ 与 AD9361 122.88 MS/s 1R1T 超频（SDK `SDK_CMD_1.4_20261225_OC122_IQ8ALL`）
+
+同时更新 `BOOT.bin` 中的 FPGA 位流（`CH32H417_IP` 1.3 `0x01030003`）与 Zynq no-OS 应用（`SDK_CMD_1.4_20261225_OC122_IQ8ALL`）；CH32 桥接固件（`1.0.1`）保持不变。使用全模式 IQ8 与 122.88 MS/s 1R1T 超频请配套 **[OmniCore Host 1.1.0](https://github.com/Liren66/OmniCore-SDR-Host/releases/tag/v1.1.0)**（其余功能与 OCH 0.6.0+ 向下兼容）。
+
+- **FPGA `CH32H417_IP` 1.3（`0x01030003`）**：
+  - 将单通道异步 FIFO 深化（`ch417_std_adc_single` `24×16384 → 96×4096`，`ch417_std_dac_single` `96×4096 → 24×16384`），除双通道 `2R/2T/2T2R`（4092 帧/块）外，全面开放 `1R/1T/1T1R/2R1T/2T1R`（单通道 8184 样点/块）的 8-bit USB IQ 通路，并保留 rev16 `round12to8` 奇偶舍入。
+  - Vivado 2018.3 实现收敛：**`WNS = +0.089 ns`、`TNS = 0.000 ns`**，**`WHS = +0.020 ns`、`THS = 0.000 ns`**，**`WPWS = +0.264 ns`**，0 违例、0 DRC 错误；LUT `18,991 / 53,200`（35.70%）、FF `33,532 / 106,400`（31.52%）、BRAM `109 / 140`（77.86%）、DSP `28 / 220`（12.73%）。
+- **Zynq SDK `SDK_CMD_1.4_20261225_OC122_IQ8ALL`**：
+  - `system_info?` 上报 `iq8_all_modes=1` 与 `overclock_122m=1`，`iq_format?` 上报 `scope=all`；放开 `CH32H417_IP.c`（`>= 0x01030003U`）对 `IQ8` 的 `2T2R` 限制。
+  - 新增 AD9361 122.88 MS/s `1R1T` LVDS DDR 超频（`MODE_1x1`，`DATA_CLK = 2×Fs = 245.76 MHz`，保持 `RX_FRAME_PULSE_MODE = 1` / `0x010 = 0xC8`，旁路 FIR，写入宽带 BBF 与 `0x3F6 = 0x03`，退出超频自动恢复 `0x00`），并修复 `1R1T` 下调节 `rx1/rx2_gc_mode` 与 `rx1/rx2_rf_gain` 时意外开启非活动通道位的问题。
+- **仿真与板上实测（Windows 11 + USB 3.0 + OCH 1.1.0）**：
+  - `tb_ch32h417_time.sv`（A–M 全段）Vivado `xsim` 仿真输出 `TB RESULT: PASS`。
+  - `live_verify_all`：**PASS（0 失败）**——6 种标准 SC8 BIST 回环（`1T1R ch1/ch2`、`2R1T`、`2T1R`、`2T2R`，`bad=0`）与 `80/100/122.88 MS/s`（`ch1` 与 `ch2`）超频回环、40 MHz 内部 PPS 间隔精确对齐（`80,000,000`、`100,000,000`、`122,880,000`）并干净回归 `2T2R @ 30.72 MS/s`（`0x3F6=0x00`）。
+  - `och bench`（5 s × 16 项）：**16/16 PASS（0 溢出 / 0 欠流 / 0 错误）**，含 61.44 MS/s 全部 8-bit 组合与 122.88 MS/s 1R/1T 12-bit（`367.71 / 367.69 MB/s`）、1R/1T 8-bit（`244.77 / 245.14 MB/s`）、1T1R 8-bit 全双工（`245.19 / 245.19 MB/s`）。
+  - `hw_timestamp_test`（30.72 / 61.44 MS/s）**PASS（0 失败）**；MATLAB R2025a MEX 实机验证 **PASS**。
 
 ## v2026.12.07：RX `IQ8` 对称奇偶舍入（消除 8-bit 截断直流偏置峰）
 

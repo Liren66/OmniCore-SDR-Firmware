@@ -4,9 +4,9 @@
 // CH32H417 与 AD9361 成帧流桥接（CH32H417_IP 1.3，只有成帧模式）。
 // RX = ADC -> FPGA -> CH32H417 -> PC；TX = 反方向。
 // 四个 FIFO Generator 13.2 IP（名称必须一致）：
-//   ch417_std_adc_single : 写24位/深8192， 读96位/深2048，读计数11位。
+//   ch417_std_adc_single : 写24位/深16384，读96位/深4096，读计数12位。
 //   ch417_std_adc_dual   : 写48位/深8192， 读96位/深4096，读计数12位。
-//   ch417_std_dac_single : 写96位/深2048， 读24位/深8192， 写11/读13位计数。
+//   ch417_std_dac_single : 写96位/深4096， 读24位/深16384，写12/读14位计数。
 //   ch417_std_dac_dual   : 写96位/深4096， 读48位/深8192， 写12/读13位计数。
 // 共同设置：Native、Independent Clocks Block RAM、Standard FIFO，读延迟1拍，
 // 异步复位；本文件在每侧保持32拍复位，并等待对端准备好；三个流时钟必须运行。
@@ -14,7 +14,7 @@
 //
 // ctrl_clk 接 AXI 寄存器时钟，ctrl_resetn 接低有效 AXI 全局复位。
 // CTRL0：0 RX_EN，1 TX_EN，2 RX_DUAL，3 RX_CH1，4 TX_DUAL，5 TX_CH1，6 TX_RUN，
-//   7 IQ8（仅 RX_DUAL=TX_DUAL=1；改变时 RX_EN/TX_EN/TX_RUN 必须全为0），
+//   7 IQ8（支持所有单/双通道组合；改变时 RX_EN/TX_EN/TX_RUN 必须全为0），
 //   8 保留（1.2 的 FRAMED，现恒为成帧，写入被忽略），
 //   9 RX_TIMED（RX_EN 之后等待 RX 命令；只在 RX 关闭时改变）。
 // 切换模式/通道：先关闭该方向，等待就绪位清零，再改模式，最后重新使能。
@@ -30,7 +30,7 @@
 // WR低4096拍，第0..4095拍全部有效；CS多保持的1拍不取数据。
 //
 // 每个16KiB UHSIF块 = 16字节头 + 16368字节载荷。16368可被3/4/6/8/12整除：
-//   12bit单通道5456样点，12bit双通道2728帧，IQ8双通道4092帧；每块整数个
+//   12bit单通道5456样点，12bit双通道2728帧，IQ8单通道8184样点，IQ8双通道4092帧；每块整数个
 //   96位FIFO组（12bit 1364组，IQ8 2046组），块之间没有相位拼接。
 // 头为4个小端u32（总线字bit[7:0]是第一个字节）：
 //   h0 = 0x4F43_0000 | flags<<8 | check；h1 = seq<<16 | valid；h2/h3 = 时间低/高。
@@ -89,11 +89,12 @@ module CH32H417_Fsm (
     output wire [31:0] train_word_err_out
 );
     // Samples per 16368-byte payload and 96-bit groups per block.
-    localparam [12:0] FR_S_SINGLE = 13'd5456;
-    localparam [12:0] FR_S_DUAL   = 13'd2728;
-    localparam [12:0] FR_S_IQ8    = 13'd4092;
-    localparam [12:0] FR_G_12     = 13'd1364;
-    localparam [12:0] FR_G_IQ8    = 13'd2046;
+    localparam [12:0] FR_S_SINGLE     = 13'd5456;
+    localparam [12:0] FR_S_DUAL       = 13'd2728;
+    localparam [12:0] FR_S_IQ8        = 13'd4092;
+    localparam [12:0] FR_S_IQ8_SINGLE = 13'd8184;
+    localparam [12:0] FR_G_12         = 13'd1364;
+    localparam [12:0] FR_G_IQ8        = 13'd2046;
     localparam [7:0] EV_TX_ACK = 8'h01, EV_TX_UNDERFLOW = 8'h02, EV_TX_LATE = 8'h03,
                      EV_TX_SEQ = 8'h04, EV_TX_HEADER = 8'h05,
                      EV_RX_OVERFLOW = 8'h10, EV_RX_LATE = 8'h11, EV_RX_CMD_IGNORED = 8'h12;
@@ -107,7 +108,7 @@ module CH32H417_Fsm (
         end
     endfunction
     // TX写入准入：主FIFO必须还能放下一整块载荷，16组余量覆盖计数跨时钟延迟。
-    localparam TX_MAX_USED_SINGLE = 2048 - 1364 - 16; // 668
+    localparam TX_MAX_USED_SINGLE = 4096 - 1364 - 16; // 2716
     localparam TX_MAX_USED_DUAL   = 4096 - 1364 - 16; // 2716
     localparam TX_MAX_USED_IQ8    = 4096 - 2046 - 16; // 2034
     function [31:0] swap32;
@@ -262,8 +263,6 @@ module CH32H417_Fsm (
     wire cfg_changed = (cfg_seen != CH32H417_CTRL_REG0);
     wire cfg_busy = !cfg_idle || cfg_changed;
     wire config_bad = (|CH32H417_CTRL_REG0[31:10]) ||
-        (CH32H417_CTRL_REG0[7] &&
-         (!CH32H417_CTRL_REG0[2] || !CH32H417_CTRL_REG0[4])) ||
         ((cfg_held[9] != CH32H417_CTRL_REG0[9]) &&
          (cfg_held[0] || CH32H417_CTRL_REG0[0])) ||
         ((cfg_held[7] != CH32H417_CTRL_REG0[7]) &&
@@ -422,7 +421,7 @@ module CH32H417_Fsm (
         (!adc_enable_0 || !adc_enable_1 || (adc_valid_0 != adc_valid_1));
     wire [95:0] rx_s_dout, rx_d_dout;
     wire rx_s_empty, rx_d_empty, rx_s_valid, rx_d_valid;
-    wire [10:0] rx_s_count;
+    wire [11:0] rx_s_count;
     wire [11:0] rx_d_count;
     // Sample, its time and its mode-qualified request travel together.
     reg [23:0] adc_single_pipe;
@@ -459,7 +458,8 @@ module CH32H417_Fsm (
     // ------------------------------------------------------------------------
     // 4b. 成帧RX写入（adc_clk）。两级附加流水用于把样点时间与命令时间比较。
     // ------------------------------------------------------------------------
-    wire [12:0] fr_a_samples = !cfg_a[2] ? FR_S_SINGLE : (cfg_a[7] ? FR_S_IQ8 : FR_S_DUAL);
+    wire [12:0] fr_a_samples = cfg_a[7] ? (cfg_a[2] ? FR_S_IQ8 : FR_S_IQ8_SINGLE) :
+                                          (cfg_a[2] ? FR_S_DUAL : FR_S_SINGLE);
     wire rxc_pulse;
     wire [97:0] rxc_word;
     oc_hold_xfer #(.W(98)) u_rx_cmd (
@@ -815,7 +815,7 @@ module CH32H417_Fsm (
             endcase
         end
     end
-    wire [12:0] rx_count = (cfg_u[2] ? {1'b0,rx_d_count} : {2'b0,rx_s_count}) +
+    wire [12:0] rx_count = (cfg_u[2] ? {1'b0,rx_d_count} : {1'b0,rx_s_count}) +
                             {10'd0,rx_reserved};
     wire rx_empty = !rx_valid;
 
@@ -825,12 +825,12 @@ module CH32H417_Fsm (
     wire [23:0] tx_s_dout;
     wire [47:0] tx_d_dout;
     wire tx_s_full, tx_d_full, tx_s_empty, tx_d_empty, tx_s_valid, tx_d_valid;
-    wire [10:0] tx_s_count;
+    wire [11:0] tx_s_count;
     wire [11:0] tx_d_count;
-    wire [12:0] tx_s_samples;
+    wire [13:0] tx_s_samples;
     wire [12:0] tx_d_samples;
     wire tx_full = cfg_u[4] ? tx_d_full : tx_s_full;
-    wire [12:0] tx_count = cfg_u[4] ? {1'b0,tx_d_count} : {2'b0,tx_s_count};
+    wire [12:0] tx_count = cfg_u[4] ? {1'b0,tx_d_count} : {1'b0,tx_s_count};
     reg [63:0] tx_partial;
     reg [47:0] tx_iq8_partial;
     // Capture the physical write data and qualifiers in the same input stage.
@@ -1319,7 +1319,8 @@ module CH32H417_Fsm (
     always @(posedge dac_clk or negedge tx_d_guard)
         if (!tx_d_guard) d_run <= 1'b0;
         else d_run <= d_run_next;
-    wire [12:0] fr_d_samples = !cfg_d[4] ? FR_S_SINGLE : (cfg_d[7] ? FR_S_IQ8 : FR_S_DUAL);
+    wire [12:0] fr_d_samples = cfg_d[7] ? (cfg_d[4] ? FR_S_IQ8 : FR_S_IQ8_SINGLE) :
+                                          (cfg_d[4] ? FR_S_DUAL : FR_S_SINGLE);
     wire tf_empty;
     wire [128:0] tf_rdata;
     (* MAX_FANOUT = 24 *) wire dtag_ren; // consumer takes the prefetched tag

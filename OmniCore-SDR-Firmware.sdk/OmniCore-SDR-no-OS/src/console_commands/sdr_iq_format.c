@@ -7,6 +7,7 @@
 
 #define STREAM_BITS (CH32H417_IP_RX_EN | CH32H417_IP_TX_EN | CH32H417_IP_TX_RUN)
 #define DUAL_BITS (CH32H417_IP_RX_DUAL | CH32H417_IP_TX_DUAL)
+#define CH32H417_IP_VER_IQ8_ALL 0x01030003U
 
 static CH32H417_IP *iq_bridge;
 static unsigned selected_iq8;
@@ -32,6 +33,12 @@ unsigned sdr_iq_format_capable(void)
            !!(status.Status0 & CH32H417_IP_IQ8_CAPABLE);
 }
 
+unsigned sdr_iq_format_all_modes_capable(void)
+{
+    return sdr_iq_format_capable() &&
+           CH32H417_IP_Version(iq_bridge) >= CH32H417_IP_VER_IQ8_ALL;
+}
+
 static unsigned agrees(const CH32H417_IP_Status *status)
 {
     unsigned expected = sdr_iq_format_bits();
@@ -44,7 +51,8 @@ static unsigned agrees(const CH32H417_IP_Status *status)
 
 int sdr_iq_format_guard(unsigned rx_mask, unsigned tx_mask, unsigned tx_source)
 {
-    if (selected_iq8 && (rx_mask != 3 || tx_mask != 3 || tx_source != 1))
+    if (selected_iq8 && !sdr_iq_format_all_modes_capable() &&
+        (rx_mask != 3 || tx_mask != 3 || tx_source != 1))
         return sdr_command_error("iq8_requires_2tx2rx_usb use=iq_format=12", -1);
     return 0;
 }
@@ -60,16 +68,18 @@ int sdr_iq_format_check_start(void)
 int sdr_iq_format_status(void)
 {
     CH32H417_IP_Status status;
-    unsigned applied, capable;
+    unsigned applied, capable, all_modes;
     if (!iq_bridge || CH32H417_IP_GetStatus(iq_bridge, &status))
         return sdr_command_error("bridge_unavailable", -1);
     applied = (status.AppliedConfig & CH32H417_IP_IQ8) ? 8 : 12;
     capable = !!(status.Status0 & CH32H417_IP_IQ8_CAPABLE);
+    all_modes = capable && CH32H417_IP_Version(iq_bridge) >= CH32H417_IP_VER_IQ8_ALL;
     console_print(
-        "iq_format=%u requested=%u applied=%u supported=%s cfg_busy=%u cfg_error=%u verified=%u scope=2tx2rx wire_group_bytes=%u sample_bytes=%u dual_wire_frame_bytes=%u dual_frames_per_group=2 fifo_group_bits=96 order=I1,Q1,I2,Q2\n",
+        "iq_format=%u requested=%u applied=%u supported=%s cfg_busy=%u cfg_error=%u verified=%u scope=%s wire_group_bytes=%u sample_bytes=%u dual_wire_frame_bytes=%u dual_frames_per_group=2 fifo_group_bits=96 order=I1,Q1,I2,Q2\n",
         applied, (status.RequestedConfig & CH32H417_IP_IQ8) ? 8 : 12, applied,
         capable ? "12,8" : "12", !!(status.Status0 & CH32H417_IP_CFG_BUSY),
         !!(status.Status0 & CH32H417_IP_CFG_ERROR), agrees(&status),
+        all_modes ? "all" : "2tx2rx",
         applied == 8 ? 8 : 12, applied == 8 ? 2 : 3, applied == 8 ? 4 : 6);
     return 0;
 }
@@ -92,13 +102,18 @@ int sdr_iq_format_command(unsigned set, unsigned valid_bits)
     if (valid_bits == 8) {
         if (!(status.Status0 & CH32H417_IP_IQ8_CAPABLE))
             return sdr_command_error("iq8_unsupported_fpga", -1);
-        if (sdr_state.rx_mask != 3 || sdr_state.tx_mask != 3 || sdr_state.tx_source != 1)
+        if (!sdr_iq_format_all_modes_capable() &&
+            (sdr_state.rx_mask != 3 || sdr_state.tx_mask != 3 || sdr_state.tx_source != 1))
             return sdr_command_error("iq8_requires_2tx2rx_usb", -1);
     }
     config = status.AppliedConfig & ~CH32H417_IP_IQ8;
-    if (valid_bits == 8)
-        config = (config & ~(CH32H417_IP_RX_CH1 | CH32H417_IP_TX_CH1)) |
-                 DUAL_BITS | CH32H417_IP_IQ8;
+    if (valid_bits == 8) {
+        if (sdr_iq_format_all_modes_capable())
+            config |= CH32H417_IP_IQ8;
+        else
+            config = (config & ~(CH32H417_IP_RX_CH1 | CH32H417_IP_TX_CH1)) |
+                     DUAL_BITS | CH32H417_IP_IQ8;
+    }
     format_verified = 0;
     rc = CH32H417_IP_Configure(iq_bridge, config);
     if (rc) {

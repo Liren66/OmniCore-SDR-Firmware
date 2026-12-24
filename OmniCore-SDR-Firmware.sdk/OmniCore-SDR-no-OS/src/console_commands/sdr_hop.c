@@ -456,6 +456,8 @@ static int calibrate_and_load_bram(void)
 
     if (!hop_present) return sdr_command_error("hop_unsupported_fpga", -1);
     if (!sdr_state.rf_ready || !phy) return sdr_command_error("rf_not_ready", -1);
+    if (phy->oc_122m_active || !phy->pdata->rx2tx2)
+        return sdr_command_error("hop_unsupported_in_overclock_1r1t", -1);
     if (hop_spi_pl) return sdr_command_error("hop_already_active", -1);
     if (!hop_tbl.committed || hop_tbl.seq_n == 0)
         return sdr_command_error("hop_table_not_committed", -1);
@@ -662,6 +664,8 @@ static int hop_arm_hw(uint64_t start_ticks, unsigned arm_now, uint32_t dwell_tic
 
     if (!hop_present) return sdr_command_error("hop_unsupported_fpga", -1);
     if (!sdr_state.rf_ready || !phy) return sdr_command_error("rf_not_ready", -1);
+    if (phy->oc_122m_active || !phy->pdata->rx2tx2)
+        return sdr_command_error("hop_unsupported_in_overclock_1r1t", -1);
     if (!hop_tbl.calibrated) return sdr_command_error("hop_not_calibrated_run_hop_cal", -1);
     if (hop_running) return sdr_command_error("hop_already_armed_or_running", -1);
     if (spi_div < 3U || spi_div > 64U)

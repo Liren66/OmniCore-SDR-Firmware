@@ -68,6 +68,12 @@ int sdr_command_error(const char *what, int rc)
 
 static uint32_t config_bits(unsigned rm, unsigned tm, unsigned re, unsigned te, unsigned run)
 {
+    unsigned r1 = ad9361_phy && !ad9361_phy->pdata->rx2tx2;
+    if (r1) {
+        /* In AD9361 1R1T mode axi_ad9361 always places the active channel on lane 0. */
+        rm = rm ? 1U : 0U;
+        tm = tm ? 1U : 0U;
+    }
     return (re ? CH32H417_IP_RX_EN : 0) | (te ? CH32H417_IP_TX_EN : 0) |
            (rm == 3   ? CH32H417_IP_RX_DUAL
             : rm == 2 ? CH32H417_IP_RX_CH1
@@ -95,16 +101,18 @@ static int configure(uint32_t bits)
  * Verify actual AXI registers, never infer output state from a cached variable. */
 int sdr_set_tx_gate(unsigned enable)
 {
-    unsigned c;
+    unsigned c, r1;
     uint32_t actual;
     int rc = 0;
     if (!ad9361_phy) {
         return enable ? -1 : 0;
     }
+    r1 = !ad9361_phy->pdata->rx2tx2;
     for (c = 0; c < 4; ++c) {
-        unsigned sel = enable && (sdr_state.tx_mask & (1U << (c / 2)))
-                           ? (sdr_state.tx_source ? DATA_SEL_DMA : DATA_SEL_DDS)
-                           : DATA_SEL_ZERO;
+        unsigned on = r1 ? (c < 2 && sdr_state.tx_mask != 0)
+                         : !!(sdr_state.tx_mask & (1U << (c / 2)));
+        unsigned sel = (enable && on) ? (sdr_state.tx_source ? DATA_SEL_DMA : DATA_SEL_DDS)
+                                      : DATA_SEL_ZERO;
         if (dac_datasel(ad9361_phy, c, sel) < 0) {
             rc = -1;
         }
@@ -124,6 +132,11 @@ unsigned sdr_actual_tx_mask(void)
     if (!ad9361_phy) {
         return 0;
     }
+    if (!ad9361_phy->pdata->rx2tx2) {
+        dac_read(ad9361_phy, DAC_REG_CHAN_CNTRL_7(0), &a);
+        dac_read(ad9361_phy, DAC_REG_CHAN_CNTRL_7(1), &b);
+        return (a != DATA_SEL_ZERO || b != DATA_SEL_ZERO) ? sdr_state.tx_mask : 0;
+    }
     for (c = 0; c < 2; ++c) {
         dac_read(ad9361_phy, DAC_REG_CHAN_CNTRL_7(c * 2), &a);
         dac_read(ad9361_phy, DAC_REG_CHAN_CNTRL_7(c * 2 + 1), &b);
@@ -140,9 +153,15 @@ int sdr_stop_tx(void)
     unsigned c;
     sdr_state.tx_enabled = 0;
     if (ad9361_phy && !sdr_hop_spi_owned_by_pl()) {
-        for (c = 0; c < 2; ++c) {
-            if (ad9361_set_tx_attenuation(ad9361_phy, c, 89750) < 0) {
+        if (!ad9361_phy->pdata->rx2tx2) {
+            if (ad9361_set_tx_attenuation(ad9361_phy, 0, 89750) < 0) {
                 rc = -1;
+            }
+        } else {
+            for (c = 0; c < 2; ++c) {
+                if (ad9361_set_tx_attenuation(ad9361_phy, c, 89750) < 0) {
+                    rc = -1;
+                }
             }
         }
     }
@@ -165,12 +184,20 @@ int sdr_stop_all(void)
 
 int sdr_set_attenuation(unsigned c, uint32_t v)
 {
-    int rc;
+    int rc = 0;
     if (c > 1 || v > 89750 || v % 250 || !sdr_state.rf_ready) {
         return -1;
     }
-    rc = ad9361_set_tx_attenuation(
-        ad9361_phy, c, sdr_state.tx_enabled && (sdr_state.tx_mask & (1U << c)) ? v : 89750);
+    if (!ad9361_phy->pdata->rx2tx2) {
+        unsigned active = ad9361_phy->pdata->rx1tx1_mode_use_tx_num == 2 ? 1U : 0U;
+        if (c == active) {
+            rc = ad9361_set_tx_attenuation(
+                ad9361_phy, 0, sdr_state.tx_enabled && (sdr_state.tx_mask & (1U << c)) ? v : 89750);
+        }
+    } else {
+        rc = ad9361_set_tx_attenuation(
+            ad9361_phy, c, sdr_state.tx_enabled && (sdr_state.tx_mask & (1U << c)) ? v : 89750);
+    }
     if (rc < 0) {
         return rc;
     }
@@ -451,8 +478,14 @@ void sdr_print_usb_status(void)
         "usb_stream rx=%lu tx=%lu rx_mask=%u tx_mask=%u expected_rx_Bps=%lu expected_tx_Bps=%lu actual_rx_Bps=unknown actual_tx_Bps=unknown window_ms=unknown usb_speed=unknown\n",
         (unsigned long)sdr_state.rx_stream, (unsigned long)sdr_state.tx_stream, sdr_state.rx_mask,
         sdr_state.tx_mask,
-        (unsigned long)(sdr_state.usb_rx ? r * ((s.AppliedConfig & CH32H417_IP_IQ8) ? 4 : (sdr_state.rx_mask == 3 ? 6 : 3)) : 0),
-        (unsigned long)(sdr_state.usb_tx ? t * ((s.AppliedConfig & CH32H417_IP_IQ8) ? 4 : (sdr_state.tx_mask == 3 ? 6 : 3)) : 0));
+        (unsigned long)(sdr_state.usb_rx
+                            ? r * (sdr_state.rx_mask == 3 ? 2U : 1U) *
+                                  ((s.AppliedConfig & CH32H417_IP_IQ8) ? 2U : 3U)
+                            : 0),
+        (unsigned long)(sdr_state.usb_tx
+                            ? t * (sdr_state.tx_mask == 3 ? 2U : 1U) *
+                                  ((s.AppliedConfig & CH32H417_IP_IQ8) ? 2U : 3U)
+                            : 0));
     sdr_iq_format_status();
     print_history();
 }
@@ -460,12 +493,13 @@ void sdr_print_usb_status(void)
 void sdr_print_system_info(void)
 {
     console_print(
-        "system_info board=OmniCore_SDR chip=AD9361 firmware=SDK_CMD_1.3_20261202_HOP protocol=1.0 fpga=CH32H417_IP_0x%08lx channels_rx=2 channels_tx=2 sources=0:DDS,1:USB\n",
+        "system_info board=OmniCore_SDR chip=AD9361 firmware=SDK_CMD_1.4_20261225_OC122_IQ8ALL protocol=1.0 fpga=CH32H417_IP_0x%08lx channels_rx=2 channels_tx=2 sources=0:DDS,1:USB\n",
         (unsigned long)CH32H417_IP_Version(&bridge));
     console_print(
-        "capabilities channel=1 tx_gate=1 usb=1 clock_chain=1 supported_fir_ids=0 fir_upload=1 clock_config=1 rx_correction=1 adf4002=1 ref_source=1 external_lo=1 rf_reinit=1 digital_self_test=1 events=1 overflow_policy=framed_gap_event clock_ref_source=adf4002_10MHz_discipline lock_readback=0 pps_monitor=%u pps_adjustment=1 vcxo=1 uhsif_train=%u\n",
+        "capabilities channel=1 tx_gate=1 usb=1 clock_chain=1 supported_fir_ids=0 fir_upload=1 clock_config=1 rx_correction=1 adf4002=1 ref_source=1 external_lo=1 rf_reinit=1 digital_self_test=1 events=1 overflow_policy=framed_gap_event clock_ref_source=adf4002_10MHz_discipline lock_readback=0 pps_monitor=%u pps_adjustment=1 vcxo=1 uhsif_train=%u overclock_122m=1 max_sample_rate=122880000\n",
         pps_monitor_available(), sdr_uhsif_train_capable());
-    console_print("iq_capabilities iq_format=1 iq8_2t2r=%u default_bits=12\n", sdr_iq_format_capable());
+    console_print("iq_capabilities iq_format=1 iq8_2t2r=%u iq8_all_modes=%u default_bits=12\n",
+                  sdr_iq_format_capable(), sdr_iq_format_all_modes_capable());
     console_print("time_capabilities hw_time=%u framing=%u rx_timed=%u tx_timed=%u pps_time=%u tick=sample header_bytes=16 payload_bytes=16368 fpga_version=0x%08lx\n",
                   sdr_time_capable(), sdr_time_capable(), sdr_time_capable(), sdr_time_capable(),
                   sdr_time_capable(), (unsigned long)CH32H417_IP_Version(&bridge));
@@ -647,12 +681,21 @@ int sdr_set_tx_enabled(unsigned on)
         }
     }
     if (!sdr_hop_spi_owned_by_pl()) {
-        for (c = 0; c < 2; ++c) {
-            if (ad9361_set_tx_attenuation(ad9361_phy, c,
-                                          (sdr_state.tx_mask & (1U << c)) ? sdr_state.attenuation[c]
-                                                                          : 89750) < 0) {
+        if (!ad9361_phy->pdata->rx2tx2) {
+            unsigned active = ad9361_phy->pdata->rx1tx1_mode_use_tx_num == 2 ? 1U : 0U;
+            uint32_t atten = (sdr_state.tx_mask & (1U << active)) ? sdr_state.attenuation[active] : 89750;
+            if (ad9361_set_tx_attenuation(ad9361_phy, 0, atten) < 0) {
                 sdr_stop_tx();
                 return sdr_command_error("tx_attenuation", -1);
+            }
+        } else {
+            for (c = 0; c < 2; ++c) {
+                if (ad9361_set_tx_attenuation(ad9361_phy, c,
+                                              (sdr_state.tx_mask & (1U << c)) ? sdr_state.attenuation[c]
+                                                                              : 89750) < 0) {
+                    sdr_stop_tx();
+                    return sdr_command_error("tx_attenuation", -1);
+                }
             }
         }
     }

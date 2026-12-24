@@ -2,7 +2,7 @@
 
 **English** · [简体中文](README.zh-CN.md)
 
-Board firmware and flashing tools for OmniCore SDR. OmniCore SDR is a USB 3.0 software-defined radio built on AD9361 + Zynq-7020 + CH32H417, with 2 receive and 2 transmit channels at up to 61.44 MS/s. This repository contains:
+Board firmware and flashing tools for OmniCore SDR. OmniCore SDR is a USB 3.0 software-defined radio built on AD9361 + Zynq-7020 + CH32H417, with 2 receive and 2 transmit channels at up to 61.44 MS/s (and **1R1T overclock up to 122.88 MS/s** on `CH32H417_IP 1.3 / 0x01030003+`). This repository contains:
 
 - **Zynq-7020 + AD9361**: PL logic (Vivado) and PS bare-metal software (Xilinx SDK, no-OS + FSBL). The part is `xc7z020clg400-2`; the tools are **Vivado / SDK 2018.3**.
 - **CH32H417 USB 3.0 bridge**: dual-core RISC-V (V3F + V5F) firmware that connects to the Zynq over UHSIF, built with **MounRiver Studio 2 / RISC-V Embedded GCC15**.
@@ -20,10 +20,10 @@ Modules, clocks, and interfaces are described in [docs/architecture.md](docs/arc
 
 | Area | Details |
 |---|---|
-| RF | AD9361 2R2T (chip LO range 70 MHz – 6 GHz), sample rate up to 61.44 MS/s; external RX/TX LO (J11/J10), programmable FIR (off by default since `v2026.12.02`), RX DC/IQ tracking correction |
-| Frequency hopping | Hardware PL fastlock engine `OC_HOP_ENGINE_AXI` v1.1 (`0x43C40000`) stepping 70 MHz – 6 GHz on sample-exact boundaries: up to 10,000 hops/s in dual-direction FDD (`100–100,000 µs`), up to 20,000 hops/s in single-direction RX/TX (`50–100,000 µs`), with glitch-free live timing hot-switching |
-| Data transfer | USB 3.0; every 16 KiB block has a 16-byte header (sequence number, valid sample count, 64-bit timestamp) and holds a whole number of samples; 12-bit or IQ8 format |
-| Throughput | 1RX, 2RX, 1T1R, and 2T2R IQ8 all at 61.44 MS/s; 1T2R 58.5 MS/s, 2T1R 58 MS/s; 2T2R 12-bit 44 MS/s (the UHSIF bus tops out at about 532 MB/s, shared by RX and TX) |
+| RF | AD9361 2R2T (chip LO range 70 MHz – 6 GHz), sample rate up to 61.44 MS/s (1R1T overclock up to **122.88 MS/s** with FIR bypassed & wideband BBF); external RX/TX LO (J11/J10), programmable FIR (off by default since `v2026.12.02`), RX DC/IQ tracking correction |
+| Frequency hopping | Hardware PL fastlock engine `OC_HOP_ENGINE_AXI` v1.1 (`0x43C40000`) stepping 70 MHz – 6 GHz on sample-exact boundaries: up to 10,000 hops/s in dual-direction FDD (`100–100,000 µs`), up to 20,000 hops/s in single-direction RX/TX (`50–100,000 µs`), with glitch-free live timing hot-switching (disabled during >61.44 MS/s overclock) |
+| Data transfer | USB 3.0; every 16 KiB block has a 16-byte header (sequence number, valid sample count, 64-bit timestamp) and holds a whole number of samples; 12-bit or **all-mode IQ8** (`1R/1T/2R/2T/1T1R/2R1T/2T1R/2T2R`, single-channel FIFOs deepened to `4096×96`) |
+| Throughput | **All IQ8 modes at 61.44 MS/s** (`1R/1T/2R/2T/1T1R/2R1T/2T1R/2T2R`, 0 errors); **122.88 MS/s 1R1T overclock**: 1R/1T 12-bit (`367.7 MB/s`), 1R/1T 8-bit (`245.1 MB/s`), 1T1R 8-bit full duplex (`245.19 + 245.19 = 490.38 MB/s`, 0 errors); 1T2R 58.5 MS/s, 2T1R 58 MS/s; 2T2R 12-bit 44 MS/s (the UHSIF bus tops out at ~533 MB/s) |
 | Time and sync | 64-bit sample counter; time set from external PPS (J6) or internal PPS; timed RX and timed TX bursts; exact count of samples lost on overflow; timestamped TX done / late / underflow events |
 | Multi-board sync | Without an external reference, daisy chain: REF_OUT (J13) outputs this board's 40 MHz divided by four (10 MHz) to the next board's J3, and the master's TRIG (J9) fans out to every board's AD9361_SYNC (J1). A shared 10 MHz + PPS for all boards also works. Lock checks, AD9361 multi-chip sync, and common time load; see [Multi-board sync](docs/multi-board-sync.md) |
 | Reference clock | On-board 40 MHz VCTCXO; can lock to an external 10 MHz on J3 through the ADF4002, or be disciplined to PPS by the CH32 in closed loop |
@@ -32,11 +32,17 @@ Modules, clocks, and interfaces are described in [docs/architecture.md](docs/arc
 
 ## Current release
 
-**[v2026.12.07](https://github.com/Liren66/OmniCore-SDR-Firmware/releases/tag/v2026.12.07)**: Updates the FPGA bitstream inside `BOOT.bin` (`CH32H417_IP` 1.3 `0x01030002` rev16, `WNS = +0.037 ns`, `WHS = +0.029 ns`) to replace RX `IQ8` floor truncation `[11:4]` with **saturated round-half-to-even (`round12to8`)**, eliminating the `-45 dBFS` (`+30 dB`) 8-bit RX DC spike at 0 Hz. Zynq SDK (`SDK_CMD_1.3_20261202_HOP`) and CH32 bridge firmware (**1.0.1**) are unchanged. Pair with **[OmniCore Host 1.0.3](https://github.com/Liren66/OmniCore-SDR-Host/releases/tag/v1.0.3)** to also eliminate TX 8-bit packing LO leakage (otherwise backward compatible with OCH 0.6.0+).
+**[v2026.12.25](https://github.com/Liren66/OmniCore-SDR-Firmware/releases/tag/v2026.12.25)**: Updates both the FPGA bitstream (`CH32H417_IP` 1.3 **`0x01030003`**) and Zynq no-OS application (**`SDK_CMD_1.4_20261225_OC122_IQ8ALL`**) inside `BOOT.bin`; CH32 bridge firmware (**1.0.1**) is unchanged. Pair with **[OmniCore Host 1.1.0](https://github.com/Liren66/OmniCore-SDR-Host/releases/tag/v1.1.0)** to use all-mode IQ8 and 122.88 MS/s 1R1T overclock (otherwise backward compatible with OCH 0.6.0+):
+- **All-mode USB 3.0 8-bit IQ (`iq8_all_modes=1`)**: single-channel FIFOs upgraded (`ch417_std_adc_single` `24×16384 → 96×4096`, `ch417_std_dac_single` `96×4096 → 24×16384`), supporting `8184` samples/block on `1R`/`1T`/`1T1R`/`2R1T`/`2T1R` in addition to `4092` frames/block on `2R`/`2T`/`2T2R`.
+- **AD9361 122.88 MS/s 1R1T Overclock (`overclock_122m=1`)**: automatic `MODE_1x1` switch in LVDS DDR (`DATA_CLK = 2×Fs = 245.76 MHz`, `RX_FRAME_PULSE_MODE = 1` / `0x010 = 0xC8`, FIR bypassed, wideband BBF overrides, `0x3F6 = 0x03`, restored to `0x00` on exit).
+- **Vivado 2018.3 timing & utilization (`build_hop/`)**: **`WNS = +0.089 ns`, `TNS = 0.000 ns`**, **`WHS = +0.020 ns`, `THS = 0.000 ns`**, **`WPWS = +0.264 ns`**, 0 failing endpoints, 0 DRC errors; LUT `18,991 / 53,200` (35.70%), FF `33,532 / 106,400` (31.52%), BRAM `109 / 140` (77.86%), DSP `28 / 220` (12.73%).
+- **Verification**: Vivado `xsim` sections A–M **`TB RESULT: PASS`**; live hardware `live_verify_all` **PASS (0 failures)** across 6 SC8 loopbacks + 80/100/122.88 MS/s (`ch1` & `ch2`) + exact 40 MHz internal PPS spacing (`80,000,000` / `100,000,000` / `122,880,000`) + regression to `2T2R 30.72 MS/s`; `och bench` (5 s × 16 modes) **16/16 PASS (0 OVF / 0 UDF / 0 ERR)**; `hw_timestamp_test` (30.72 / 61.44 MS/s) **PASS (0 failures)**; live MATLAB R2025a MEX **PASS**.
+
+Previous release: **[v2026.12.07](https://github.com/Liren66/OmniCore-SDR-Firmware/releases/tag/v2026.12.07)** (`CH32H417_IP` 1.3 `0x01030002` rev16 `round12to8`, `WNS = +0.037 ns`, `WHS = +0.029 ns`, eliminating the `-45 dBFS` 8-bit RX DC spike).
 
 | Component | Version | OmniCore Host required |
 |---|---|---|
-| Zynq `BOOT.bin` | v2026.12.07 (`CH32H417_IP` 1.3 `0x01030002` rev16 + `OC_SYNC_AXI` 1.0 + `OC_HOP_ENGINE_AXI` 1.1) | **0.6.0 or later**; hardware hopping needs **0.9.0+**; UHSIF training needs **1.0.1+**; zero-bias 8-bit IQ needs **1.0.3+** |
+| Zynq `BOOT.bin` | v2026.12.25 (`CH32H417_IP` 1.3 `0x01030003` + `OC_SYNC_AXI` 1.0 + `OC_HOP_ENGINE_AXI` 1.1; `SDK_CMD_1.4_20261225_OC122_IQ8ALL`) | **0.6.0 or later**; hardware hopping needs **0.9.0+**; UHSIF training needs **1.0.1+**; zero-bias 8-bit IQ needs **1.0.3+**; **all-mode IQ8 & 122.88 MS/s 1R1T overclock need 1.1.0+** |
 | CH32 bridge | 1.0.1 | USB update needs 0.5.0 or later; reading USB-C current on every query needs 0.7.1 |
 
 If you need the old behavior (OCH 0.5.x), use v2026.11.03. Past releases and their matching versions are in the [changelog](docs/changelog.md).

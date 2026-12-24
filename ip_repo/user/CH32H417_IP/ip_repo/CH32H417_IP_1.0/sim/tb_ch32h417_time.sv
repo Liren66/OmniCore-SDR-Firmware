@@ -18,16 +18,17 @@ module tb;
         $display("[%0t] ERROR: %s", $time, msg);
     endtask
 
-    // ---------------- ADC / DAC interface model (2R2T, one sample per 4 clocks)
+    // ---------------- ADC / DAC interface model (2R2T: 1/4 clks, 1R1T: 1/2 clks)
+    reg mode_1r1t = 0;
     reg [1:0] ph = 0;
     reg [23:0] sc = 0;
     reg adc_v = 0, dac_v = 0;
     reg [15:0] ai0 = 0, aq0 = 0, ai1 = 0, aq1 = 0;
     always @(posedge l_clk) begin
         ph <= ph + 1'b1;
-        adc_v <= (ph == 2'd0);
-        dac_v <= (ph == 2'd2);
-        if (ph == 2'd0) begin
+        adc_v <= mode_1r1t ? (ph[0] == 1'b0) : (ph == 2'd0);
+        dac_v <= mode_1r1t ? (ph[0] == 1'b1) : (ph == 2'd2);
+        if (mode_1r1t ? (ph[0] == 1'b0) : (ph == 2'd0)) begin
             ai0 <= {4'h0, sc[11:0]};
             aq0 <= {4'h0, sc[23:12]};
             ai1 <= {4'h0, sc[11:0] ^ 12'hA5A};
@@ -195,10 +196,10 @@ module tb;
         return (inc && (hi != 8'h7F)) ? byte'(hi + 8'd1) : hi;
     endfunction
 
-    // mode: 0 dual12, 1 single12, 2 iq8
+    // mode: 0 dual12, 1 single12 (ch0), 2 iq8 dual, 3 iq8 single (ch0), 4 iq8 single (ch1)
     longint off = 0; bit off_known = 0;
     task automatic check_payload(const ref block_t w, input hdr_t h, input int mode);
-        int fb = (mode == 0) ? 6 : (mode == 1) ? 3 : 4;
+        int fb = (mode == 0) ? 6 : (mode == 1) ? 3 : (mode == 2) ? 4 : 2;
         int bad = 0;
         for (int k = 0; k < h.valid; k++) begin
             byte unsigned b[6];
@@ -212,6 +213,17 @@ module tb;
                     b[3] != round12to8(e[23:12] ^ 12'h5A5)) bad++;
                 continue;
             end
+            if (mode == 3) begin
+                e = h.t + k - off;
+                if (b[0] != round12to8(e[11:0]) || b[1] != round12to8(e[23:12])) bad++;
+                continue;
+            end
+            if (mode == 4) begin
+                e = h.t + k - off;
+                if (b[0] != round12to8(e[11:0] ^ 12'hA5A) ||
+                    b[1] != round12to8(e[23:12] ^ 12'h5A5)) bad++;
+                continue;
+            end
             i0 = {b[0], b[1][7:4]}; q0 = {b[1][3:0], b[2]};
             s = {q0, i0};
             if (!off_known) begin off = h.t + k - s; off_known = 1; $display("sample/time offset = %0d", off); end
@@ -223,10 +235,12 @@ module tb;
             end
         end
         for (int k = h.valid * fb; k < 16368; k++) if (wbyte(w, k) != 0) begin bad++; break; end
-        if (bad) fail($sformatf("payload mismatch in block seq=%0d (%0d bad)", h.seq, bad));
+        if (bad) fail($sformatf("payload mismatch in block seq=%0d mode=%0d (%0d bad)", h.seq, mode, bad));
     endtask
 
     // ---------------- DAC monitor
+    // mon_mode: 0 dual12, 1 iq8_single_ch0, 2 iq8_single_ch1, 3 iq8_dual, 4 single12_ch0
+    int mon_mode = 0;
     longint dac_start[$];         // time_now at the first frame of each burst
     int dac_frames[$];
     int cur_frames = 0; bit in_out = 0; longint cur_start;
@@ -239,17 +253,108 @@ module tb;
         {p1_i0, p1_q0, p1_i1, p1_q1} <= {do_i0, do_q0, do_i1, do_q1};
     end
     always @(posedge l_clk) if (dac_v) begin
-        if (p2_q0 == {12'h123, 4'h0}) begin
-            automatic bit [23:0] k = {p2_q1[15:4], p2_i0[15:4]};
-            if (!in_out) begin in_out = 1; cur_start = dut_time; cur_frames = 0; end
-            if (k != cur_frames + 1) dac_seq_err++;
-            cur_frames++;
-            if (p2_i1 != {12'h456, 4'h0}) dac_seq_err++;
-        end else if (in_out) begin
-            in_out = 0; dac_start.push_back(cur_start); dac_frames.push_back(cur_frames);
-            $display("[%0t] DAC burst: start time=%0d frames=%0d", $time, cur_start, cur_frames);
+        if (mon_mode == 0) begin
+            if (p2_q0 == {12'h123, 4'h0}) begin
+                automatic bit [23:0] k = {p2_q1[15:4], p2_i0[15:4]};
+                if (!in_out) begin in_out = 1; cur_start = dut_time; cur_frames = 0; end
+                if (k != cur_frames + 1) dac_seq_err++;
+                cur_frames++;
+                if (p2_i1 != {12'h456, 4'h0}) dac_seq_err++;
+            end else if (in_out) begin
+                in_out = 0; dac_start.push_back(cur_start); dac_frames.push_back(cur_frames);
+                $display("[%0t] DAC burst: start time=%0d frames=%0d", $time, cur_start, cur_frames);
+            end
+        end else if (mon_mode == 1) begin
+            if (p2_q0 == {8'h5A, 8'h00}) begin
+                automatic bit [7:0] exp_i = byte'(cur_frames + 1);
+                if (!in_out) begin in_out = 1; cur_start = dut_time; cur_frames = 0; exp_i = 8'd1; end
+                if (p2_i0 !== {exp_i, 8'h00} || p2_i1 !== 16'h0 || p2_q1 !== 16'h0) dac_seq_err++;
+                cur_frames++;
+            end else if (in_out) begin
+                in_out = 0; dac_start.push_back(cur_start); dac_frames.push_back(cur_frames);
+                $display("[%0t] DAC IQ8 TX1 burst: start time=%0d frames=%0d", $time, cur_start, cur_frames);
+            end
+        end else if (mon_mode == 2) begin
+            if (p2_q1 == {8'hA5, 8'h00}) begin
+                automatic bit [7:0] exp_i = byte'(cur_frames + 1);
+                if (!in_out) begin in_out = 1; cur_start = dut_time; cur_frames = 0; exp_i = 8'd1; end
+                if (p2_i1 !== {exp_i, 8'h00} || p2_i0 !== 16'h0 || p2_q0 !== 16'h0) dac_seq_err++;
+                cur_frames++;
+            end else if (in_out) begin
+                in_out = 0; dac_start.push_back(cur_start); dac_frames.push_back(cur_frames);
+                $display("[%0t] DAC IQ8 TX2 burst: start time=%0d frames=%0d", $time, cur_start, cur_frames);
+            end
+        end else if (mon_mode == 3) begin
+            if (p2_q0 == {8'h3C, 8'h00}) begin
+                automatic bit [7:0] exp_i = byte'(cur_frames + 1);
+                if (!in_out) begin in_out = 1; cur_start = dut_time; cur_frames = 0; exp_i = 8'd1; end
+                if (p2_i0 !== {exp_i, 8'h00} || p2_i1 !== {exp_i ^ 8'h55, 8'h00} || p2_q1 !== {8'hC3, 8'h00}) dac_seq_err++;
+                cur_frames++;
+            end else if (in_out) begin
+                in_out = 0; dac_start.push_back(cur_start); dac_frames.push_back(cur_frames);
+                $display("[%0t] DAC IQ8 DUAL burst: start time=%0d frames=%0d", $time, cur_start, cur_frames);
+            end
+        end else if (mon_mode == 4) begin
+            if (p2_q0 == {12'h123, 4'h0}) begin
+                automatic bit [11:0] exp_i = 12'(cur_frames + 1);
+                if (!in_out) begin in_out = 1; cur_start = dut_time; cur_frames = 0; exp_i = 12'd1; end
+                if (p2_i0 !== {exp_i, 4'h0} || p2_i1 !== 16'h0 || p2_q1 !== 16'h0) dac_seq_err++;
+                cur_frames++;
+            end else if (in_out) begin
+                in_out = 0; dac_start.push_back(cur_start); dac_frames.push_back(cur_frames);
+                $display("[%0t] DAC 12b TX1 burst: start time=%0d frames=%0d", $time, cur_start, cur_frames);
+            end
         end
     end
+    function automatic block_t tx_block_iq8_single(input byte unsigned flags, input int seq, input int valid,
+                                                   input longint unsigned t, input int first, input byte unsigned marker);
+        block_t w;
+        byte unsigned pb[16368];
+        foreach (pb[i]) pb[i] = 0;
+        for (int k = 0; k < valid; k++) begin
+            byte unsigned v = byte'(first + k + 1);
+            pb[k*2+0] = v;
+            pb[k*2+1] = marker;
+        end
+        w[1] = {seq[15:0], valid[15:0]}; w[2] = t[31:0]; w[3] = t[63:32];
+        w[0] = {16'h4F43, flags, 8'h00};
+        w[0][7:0] = hcheck(w[0], w[1], w[2], w[3]);
+        for (int i = 0; i < 4092; i++) w[4 + i] = {pb[i*4+3], pb[i*4+2], pb[i*4+1], pb[i*4+0]};
+        return w;
+    endfunction
+    function automatic block_t tx_block_iq8_dual(input byte unsigned flags, input int seq, input int valid,
+                                                 input longint unsigned t, input int first);
+        block_t w;
+        byte unsigned pb[16368];
+        foreach (pb[i]) pb[i] = 0;
+        for (int k = 0; k < valid; k++) begin
+            byte unsigned v = byte'(first + k + 1);
+            pb[k*4+0] = v;
+            pb[k*4+1] = 8'h3C;
+            pb[k*4+2] = v ^ 8'h55;
+            pb[k*4+3] = 8'hC3;
+        end
+        w[1] = {seq[15:0], valid[15:0]}; w[2] = t[31:0]; w[3] = t[63:32];
+        w[0] = {16'h4F43, flags, 8'h00};
+        w[0][7:0] = hcheck(w[0], w[1], w[2], w[3]);
+        for (int i = 0; i < 4092; i++) w[4 + i] = {pb[i*4+3], pb[i*4+2], pb[i*4+1], pb[i*4+0]};
+        return w;
+    endfunction
+    function automatic block_t tx_block_single12(input byte unsigned flags, input int seq, input int valid,
+                                                 input longint unsigned t, input int first);
+        block_t w;
+        byte unsigned pb[16368];
+        foreach (pb[i]) pb[i] = 0;
+        for (int k = 0; k < valid; k++) begin
+            bit [11:0] i0 = 12'(first + k + 1), q0 = 12'h123;
+            pb[k*3+0] = i0[11:4]; pb[k*3+1] = {i0[3:0], q0[11:8]}; pb[k*3+2] = q0[7:0];
+        end
+        w[1] = {seq[15:0], valid[15:0]}; w[2] = t[31:0]; w[3] = t[63:32];
+        w[0] = {16'h4F43, flags, 8'h00};
+        w[0][7:0] = hcheck(w[0], w[1], w[2], w[3]);
+        for (int i = 0; i < 4092; i++) w[4 + i] = {pb[i*4+3], pb[i*4+2], pb[i*4+1], pb[i*4+0]};
+        return w;
+    endfunction
     function automatic block_t tx_block(input byte unsigned flags, input int seq, input int valid,
                                         input longint unsigned t, input int first);
         block_t w;
@@ -281,7 +386,7 @@ module tb;
 
         // ---------------------------------------------------------------- A
         $display("=== A: version / set time now");
-        axi_read(7'h54, r); if (r != 32'h0103_0002) fail("version");
+        axi_read(7'h54, r); if (r != 32'h0103_0003) fail($sformatf("version got %08h expect 01030003", r));
         axi_read(7'h08, r); if (!r[30] || !r[31]) fail("time/framed capability bits");
         axi_write(7'h10, 32'd1000); axi_write(7'h14, 32'd0); axi_write(7'h18, 32'h1);
         repeat (100) @(posedge axi_clk);
@@ -593,13 +698,123 @@ module tb;
             if (s0[7:0] !== 8'h00) fail($sformatf("unexpected USB error bits 0x%02h after training", s0[7:0]));
         end
 
+        // ---------------------------------------------------------------- J
+        $display("=== J: single-channel IQ8 RX (RX1 and RX2, 8184 samples/block)");
+        set_ctrl0(32'h080); set_ctrl0(32'h081); // IQ8 | RX1 | RX_EN
+        for (int b = 0; b < 2; b++) begin
+            usb_read_block(w); h = parse_hdr(w);
+            if (!h.ok || h.valid != 8184) fail($sformatf("IQ8 RX1 blk%0d ok=%0d valid=%0d", b, h.ok, h.valid));
+            check_payload(w, h, 3);
+            if (b == 1 && h.t != prev.t + 8184) fail("IQ8 RX1 time continuity");
+            prev = h;
+        end
+        set_ctrl0(32'h080); set_ctrl0(32'h088); set_ctrl0(32'h089); // IQ8 | RX2 | RX_EN
+        for (int b = 0; b < 2; b++) begin
+            usb_read_block(w); h = parse_hdr(w);
+            if (!h.ok || h.valid != 8184) fail($sformatf("IQ8 RX2 blk%0d ok=%0d valid=%0d", b, h.ok, h.valid));
+            check_payload(w, h, 4);
+            if (b == 1 && h.t != prev.t + 8184) fail("IQ8 RX2 time continuity");
+            prev = h;
+        end
+        set_ctrl0(32'h088); set_ctrl0(32'h0);
+
+        // ---------------------------------------------------------------- K
+        $display("=== K: single-channel IQ8 TX (TX1 and TX2, 8184 samples/block)");
+        evq.delete(); dac_start.delete(); dac_frames.delete(); dac_seq_err = 0; in_out = 0;
+        mon_mode = 1;
+        set_ctrl0(32'h080); set_ctrl0(32'h082); set_ctrl0(32'h0C2); // IQ8 | TX1 | TX_EN | TX_RUN
+        usb_write_block(tx_block_iq8_single(8'h02, 0, 8184, 0, 0, 8'h5A));
+        usb_write_block(tx_block_iq8_single(8'h08, 1, 1000, 0, 8184, 8'h5A));
+        wait (dac_start.size() == 1);
+        #2000;
+        if (dac_frames[0] != 9184) fail($sformatf("IQ8 TX1 frames=%0d expect 9184", dac_frames[0]));
+        if (dac_seq_err) fail($sformatf("IQ8 TX1 seq_err=%0d", dac_seq_err));
+        set_ctrl0(32'h080); set_ctrl0(32'h0);
+        // TX2
+        dac_start.delete(); dac_frames.delete(); dac_seq_err = 0; in_out = 0;
+        mon_mode = 2;
+        set_ctrl0(32'h0A0); set_ctrl0(32'h0A2); set_ctrl0(32'h0E2); // IQ8 | TX2 | TX_EN | TX_RUN
+        usb_write_block(tx_block_iq8_single(8'h02, 0, 8184, 0, 0, 8'hA5));
+        usb_write_block(tx_block_iq8_single(8'h08, 1, 500, 0, 8184, 8'hA5));
+        wait (dac_start.size() == 1);
+        #2000;
+        if (dac_frames[0] != 8684) fail($sformatf("IQ8 TX2 frames=%0d expect 8684", dac_frames[0]));
+        if (dac_seq_err) fail($sformatf("IQ8 TX2 seq_err=%0d", dac_seq_err));
+        set_ctrl0(32'h0A0); set_ctrl0(32'h0);
+
+        // ---------------------------------------------------------------- L
+        $display("=== L: asymmetric IQ8 duplex (2R1T and 2T1R)");
+        // 2R1T: RX_DUAL=1 (4092), TX_DUAL=0 TX1 (8184)
+        dac_start.delete(); dac_frames.delete(); dac_seq_err = 0; in_out = 0;
+        mon_mode = 1;
+        set_ctrl0(32'h084); set_ctrl0(32'h087); set_ctrl0(32'h0C7);
+        usb_write_block(tx_block_iq8_single(8'h0A, 0, 8184, 0, 0, 8'h5A));
+        usb_read_block(w); h = parse_hdr(w);
+        if (!h.ok || h.valid != 4092) fail($sformatf("2R1T IQ8 RX valid=%0d", h.valid));
+        check_payload(w, h, 2);
+        wait (dac_start.size() == 1);
+        #2000;
+        if (dac_frames[0] != 8184 || dac_seq_err) fail($sformatf("2R1T IQ8 TX frames=%0d err=%0d", dac_frames[0], dac_seq_err));
+        set_ctrl0(32'h084); set_ctrl0(32'h0);
+        // 2T1R: RX_DUAL=0 RX1 (8184), TX_DUAL=1 (4092)
+        dac_start.delete(); dac_frames.delete(); dac_seq_err = 0; in_out = 0;
+        mon_mode = 3;
+        set_ctrl0(32'h090); set_ctrl0(32'h093); set_ctrl0(32'h0D3);
+        usb_write_block(tx_block_iq8_dual(8'h0A, 0, 4092, 0, 0));
+        usb_read_block(w); h = parse_hdr(w);
+        if (!h.ok || h.valid != 8184) fail($sformatf("2T1R IQ8 RX valid=%0d", h.valid));
+        check_payload(w, h, 3);
+        wait (dac_start.size() == 1);
+        #2000;
+        if (dac_frames[0] != 4092 || dac_seq_err) fail($sformatf("2T1R IQ8 TX frames=%0d err=%0d", dac_frames[0], dac_seq_err));
+        set_ctrl0(32'h090); set_ctrl0(32'h0);
+
+        // ---------------------------------------------------------------- M
+        $display("=== M: 1R1T high-rate strobe (1/2 l_clk = 122.88 MSPS @ 245.76 MHz)");
+        mode_1r1t = 1;
+        repeat (20) @(posedge l_clk);
+        // M1: 12-bit RX + timed TX at 1R1T rate
+        dac_start.delete(); dac_frames.delete(); dac_seq_err = 0; in_out = 0;
+        mon_mode = 4;
+        set_ctrl0(32'h000); set_ctrl0(32'h003); set_ctrl0(32'h043);
+        read_time(t0); t1 = t0 + 12000;
+        usb_write_block(tx_block_single12(8'h0B, 0, 1000, t1, 0));
+        usb_read_block(w); h = parse_hdr(w);
+        if (!h.ok || h.valid != 5456) fail($sformatf("1R1T 12b RX valid=%0d", h.valid));
+        check_payload(w, h, 1);
+        wait (dac_start.size() == 1);
+        #2000;
+        $display("1R1T 12b timed TX: T=%0d start=%0d delta=%0d frames=%0d seq_err=%0d",
+                 t1, dac_start[0], dac_start[0] - t1, dac_frames[0], dac_seq_err);
+        if (dac_frames[0] != 1000 || dac_seq_err) fail($sformatf("1R1T 12b TX frames=%0d err=%0d", dac_frames[0], dac_seq_err));
+        set_ctrl0(32'h000); set_ctrl0(32'h0);
+        // M2: 1T1R IQ8 full duplex at 1R1T rate
+        dac_start.delete(); dac_frames.delete(); dac_seq_err = 0; in_out = 0;
+        mon_mode = 1;
+        set_ctrl0(32'h080); set_ctrl0(32'h083); set_ctrl0(32'h0C3);
+        usb_write_block(tx_block_iq8_single(8'h0A, 0, 8184, 0, 0, 8'h5A));
+        usb_read_block(w); h = parse_hdr(w);
+        if (!h.ok || h.valid != 8184) fail($sformatf("1R1T IQ8 RX valid=%0d", h.valid));
+        check_payload(w, h, 3);
+        prev = h;
+        usb_read_block(w); h = parse_hdr(w);
+        if (!h.ok || h.valid != 8184 || h.t != prev.t + 8184) fail("1R1T IQ8 RX continuity");
+        check_payload(w, h, 3);
+        wait (dac_start.size() == 1);
+        #2000;
+        if (dac_frames[0] != 8184 || dac_seq_err) fail($sformatf("1R1T IQ8 TX frames=%0d err=%0d", dac_frames[0], dac_seq_err));
+        set_ctrl0(32'h080); set_ctrl0(32'h0);
+        mode_1r1t = 0; mon_mode = 0;
+        axi_read(7'h08, r);
+        if (r[7:0] !== 8'h00) fail($sformatf("unexpected USB error bits 0x%02h after J-M", r[7:0]));
+
         $display("==============================================");
         if (errors == 0) $display("TB RESULT: PASS");
         else $display("TB RESULT: FAIL (%0d errors)", errors);
         $finish;
     end
     initial begin
-        #20ms;
+        #40ms;
         $display("TB RESULT: FAIL (global timeout)");
         $finish;
     end

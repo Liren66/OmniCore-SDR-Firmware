@@ -241,16 +241,29 @@ int sdr_commands_execute(const char *input)
 int sdr_cmd_rx_channel(const double *values, unsigned count)
 {
     if (count) {
-        if (sdr_iq_format_guard((unsigned)values[0], sdr_state.tx_mask, sdr_state.tx_source))
+        unsigned mask = (unsigned)values[0];
+        if (ad9361_phy && ad9361_phy->oc_122m_active && mask == 3)
+            return sdr_command_error("overclock_requires_single_channel", -1);
+        if (sdr_iq_format_guard(mask, sdr_state.tx_mask, sdr_state.tx_source))
             return -1;
-        if (!values[0]) {
+        if (!mask) {
             if (sdr_set_usb_data(0, sdr_state.usb_tx)) {
                 return -1;
             }
-        } else if (sdr_state.usb_rx && sdr_state.rx_mask != (unsigned)values[0]) {
+        } else if (sdr_state.usb_rx && sdr_state.rx_mask != mask) {
             return sdr_command_error("busy rx_upload_active", -1);
         }
-        sdr_state.rx_mask = (unsigned)values[0];
+        if (ad9361_phy && !ad9361_phy->pdata->rx2tx2 && (mask == 1 || mask == 2) &&
+            ad9361_phy->pdata->rx1tx1_mode_use_rx_num != mask) {
+            int r = ad9361_spi_read(ad9361_phy->spi, REG_RX_ENABLE_FILTER_CTRL);
+            if (r < 0 ||
+                ad9361_spi_write(ad9361_phy->spi, REG_RX_ENABLE_FILTER_CTRL,
+                                 ((unsigned)r & ~RX_CHANNEL_ENABLE(3)) |
+                                     RX_CHANNEL_ENABLE(mask)) < 0)
+                return sdr_command_error("rx_channel_switch_failed", -1);
+            ad9361_phy->pdata->rx1tx1_mode_use_rx_num = mask;
+        }
+        sdr_state.rx_mask = mask;
     }
     console_print("rx_channel=%u\n", sdr_state.rx_mask);
     return 0;
@@ -259,17 +272,30 @@ int sdr_cmd_rx_channel(const double *values, unsigned count)
 int sdr_cmd_tx_channel(const double *values, unsigned count)
 {
     if (count) {
-        if (sdr_iq_format_guard(sdr_state.rx_mask, (unsigned)values[0], sdr_state.tx_source))
+        unsigned mask = (unsigned)values[0];
+        if (ad9361_phy && ad9361_phy->oc_122m_active && mask == 3)
+            return sdr_command_error("overclock_requires_single_channel", -1);
+        if (sdr_iq_format_guard(sdr_state.rx_mask, mask, sdr_state.tx_source))
             return -1;
-        if (!values[0]) {
+        if (!mask) {
             if (sdr_stop_tx()) {
                 return -1;
             }
         } else if ((sdr_state.tx_enabled || sdr_state.usb_tx) &&
-                   sdr_state.tx_mask != (unsigned)values[0]) {
+                   sdr_state.tx_mask != mask) {
             return sdr_command_error("busy tx_active_or_prefilling", -1);
         }
-        sdr_state.tx_mask = (unsigned)values[0];
+        if (ad9361_phy && !ad9361_phy->pdata->rx2tx2 && (mask == 1 || mask == 2) &&
+            ad9361_phy->pdata->rx1tx1_mode_use_tx_num != mask) {
+            int r = ad9361_spi_read(ad9361_phy->spi, REG_TX_ENABLE_FILTER_CTRL);
+            if (r < 0 ||
+                ad9361_spi_write(ad9361_phy->spi, REG_TX_ENABLE_FILTER_CTRL,
+                                 ((unsigned)r & ~TX_CHANNEL_ENABLE(3)) |
+                                     TX_CHANNEL_ENABLE(mask)) < 0)
+                return sdr_command_error("tx_channel_switch_failed", -1);
+            ad9361_phy->pdata->rx1tx1_mode_use_tx_num = mask;
+        }
+        sdr_state.tx_mask = mask;
     }
     console_print("tx_channel=%u\n", sdr_state.tx_mask);
     return 0;

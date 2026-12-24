@@ -89,7 +89,7 @@ int sdr_clock_execute(const char *line)
         return -1;
     }
     if (op == CLOCK_SAMPLE_RATE) {
-        if (v[0] > 61440000U) {
+        if (v[0] > 122880000U) {
             console_print("ERR clock sample_rate_out_of_range\n");
             return -1;
         }

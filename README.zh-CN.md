@@ -3,7 +3,7 @@
 [English](README.md) · **简体中文**
 
 OmniCore SDR 的板端固件与下载工具仓库。OmniCore SDR 是一块基于 AD9361 + Zynq-7020 + CH32H417 的 USB 3.0 软件无线电，
-2 收 2 发，最高 61.44 MS/s。本仓库包含：
+2 收 2 发，标准最高 61.44 MS/s（搭配 `CH32H417_IP 1.3 / 0x01030003+` 支持 **1R1T 超频至 122.88 MS/s** 与全模式 8bit IQ）。本仓库包含：
 
 - **Zynq-7020 + AD9361**：PL 逻辑（Vivado）及 PS 裸机软件（Xilinx SDK，no-OS + FSBL）。器件为 `xc7z020clg400-2`，工具版本为 **Vivado / SDK 2018.3**。
 - **CH32H417 USB 3.0 桥接**：双核 RISC-V（V3F + V5F）固件，通过 UHSIF 连接 Zynq，使用 **MounRiver Studio 2 / RISC-V Embedded GCC15**。
@@ -19,10 +19,10 @@ OmniCore SDR 的板端固件与下载工具仓库。OmniCore SDR 是一块基于
 
 | 类别 | 说明 |
 |---|---|
-| 射频 | AD9361 2R2T（芯片 LO 范围 70 MHz – 6 GHz），采样率最高 61.44 MS/s；支持外部 RX/TX LO（J11/J10）、自定义 FIR（`v2026.12.02` 起上电默认关闭）、RX DC/IQ 跟踪校正 |
-| 硬件跳频 | PL 跳频引擎 `OC_HOP_ENGINE_AXI` v1.1（`0x43C40000`），70 MHz – 6 GHz 样点精确同步跳频：双向 FDD 最高 10,000 跳/秒（`100–100,000 µs`），单向 RX/TX 最高 20,000 跳/秒（`50–100,000 µs`），支持不断流在线热切换 |
-| 数据传输 | USB 3.0，每个 16 KiB 块带 16 字节头（序号、有效样点数、64 位时间戳），块内整数个样点；12 bit 或 IQ8 格式 |
-| 吞吐 | 1RX、2RX、1T1R、2T2R IQ8 均为 61.44 MS/s；1T2R 58.5 MS/s，2T1R 58 MS/s；2T2R 12 bit 44 MS/s（UHSIF 总线上限约 532 MB/s，RX 与 TX 共享） |
+| 射频 | AD9361 2R2T（芯片 LO 范围 70 MHz – 6 GHz），标准最高 61.44 MS/s（1R1T 超频最高 **122.88 MS/s**，旁路 FIR、宽带 BBF）；支持外部 RX/TX LO（J11/J10）、自定义 FIR（`v2026.12.02` 起上电默认关闭）、RX DC/IQ 跟踪校正 |
+| 硬件跳频 | PL 跳频引擎 `OC_HOP_ENGINE_AXI` v1.1（`0x43C40000`），70 MHz – 6 GHz 样点精确同步跳频：双向 FDD 最高 10,000 跳/秒（`100–100,000 µs`），单向 RX/TX 最高 20,000 跳/秒（`50–100,000 µs`），支持不断流在线热切换（>61.44 MS/s 超频时禁用） |
+| 数据传输 | USB 3.0，每个 16 KiB 块带 16 字节头（序号、有效样点数、64 位时间戳），块内整数个样点；12 bit 或**全模式 IQ8**（`1R/1T/2R/2T/1T1R/2R1T/2T1R/2T2R`，单通道 FIFO 深化至 `4096×96`） |
+| 吞吐 | **全模式 IQ8 均达 61.44 MS/s**（0 错误）；**122.88 MS/s 1R1T 超频**：1R/1T 12bit（`367.7 MB/s`）、1R/1T 8bit（`245.1 MB/s`）、1T1R 8bit 全双工（`245.19 + 245.19 = 490.38 MB/s`，0 错误）；1T2R 58.5 MS/s，2T1R 58 MS/s；2T2R 12 bit 44 MS/s（UHSIF 总线上限约 533 MB/s） |
 | 时间与同步 | 64 位样点计数器；外部 PPS（J6）或内部 PPS 对时；定时 RX、定时 TX 突发；溢出丢样数精确可知；带时间的 TX 完成/迟到/欠流事件 |
 | 多板同步 | 无外部参考时菊花链：REF_OUT（J13）输出本板 40 MHz 四分频的 10 MHz 给下一块板的 J3，主板 TRIG（J9）一分多接到每块板的 AD9361_SYNC（J1）；也支持所有板共用 10 MHz + PPS。锁定检查、AD9361 多片同步、公共时间装载，见 [多板同步](docs/multi-board-sync.md) |
 | 参考时钟 | 板载 40 MHz VCTCXO；可由 ADF4002 锁到 J3 的外部 10 MHz，或由 CH32 按 PPS 闭环调节 |
@@ -31,11 +31,17 @@ OmniCore SDR 的板端固件与下载工具仓库。OmniCore SDR 是一块基于
 
 ## 当前版本
 
-**[v2026.12.07](https://github.com/Liren66/OmniCore-SDR-Firmware/releases/tag/v2026.12.07)**：更新 `BOOT.bin` 中的 FPGA 位流（`CH32H417_IP` 1.3 `0x01030002` rev16，`WNS = +0.037 ns`、`WHS = +0.029 ns`），将 RX `IQ8`（12→8 位）压缩由 `[11:4]` 直接截断改为**对称奇偶舍入（round-half-to-even）+ 饱和**，根除 8-bit 接收时约 `-45 dBFS`（`+30 dB` 以上）的虚假 0 Hz 直流尖峰；Zynq SDK（`SDK_CMD_1.3_20261202_HOP`）与 CH32 桥接固件（**1.0.1**）保持不变。消除 8-bit 发射侧截断本振泄露需配合 **[OmniCore Host 1.0.3](https://github.com/Liren66/OmniCore-SDR-Host/releases/tag/v1.0.3)**（其余功能与 OCH 0.6.0+ 向下兼容）。
+**[v2026.12.25](https://github.com/Liren66/OmniCore-SDR-Firmware/releases/tag/v2026.12.25)**：同时更新 `BOOT.bin` 中的 FPGA 位流（`CH32H417_IP` 1.3 **`0x01030003`**）与 Zynq no-OS 应用（**`SDK_CMD_1.4_20261225_OC122_IQ8ALL`**）；CH32 桥接固件（**1.0.1**）保持不变。使用全模式 IQ8 与 122.88 MS/s 1R1T 超频请配套 **[OmniCore Host 1.1.0](https://github.com/Liren66/OmniCore-SDR-Host/releases/tag/v1.1.0)**（其余功能与 OCH 0.6.0+ 向下兼容）：
+- **全模式 USB 3.0 8-bit IQ（`iq8_all_modes=1`）**：单通道 FIFO 深化（`ch417_std_adc_single` `24×16384 → 96×4096`，`ch417_std_dac_single` `96×4096 → 24×16384`），除双通道 `2R/2T/2T2R`（4092 帧/块）外，新增支持 `1R/1T/1T1R/2R1T/2T1R`（单通道 8184 样点/块）。
+- **AD9361 122.88 MS/s 1R1T 超频（`overclock_122m=1`）**：LVDS DDR 模式下自动切换 `MODE_1x1`（`DATA_CLK = 2×Fs = 245.76 MHz`，保持 `RX_FRAME_PULSE_MODE = 1` / `0x010 = 0xC8`，旁路 FIR，写入宽带 BBF 与 `0x3F6 = 0x03`，退出超频自动恢复 `0x00`）。
+- **Vivado 2018.3 时序与资源（`build_hop/`）**：**`WNS = +0.089 ns`、`TNS = 0.000 ns`**，**`WHS = +0.020 ns`、`THS = 0.000 ns`**，**`WPWS = +0.264 ns`**，0 违例、0 DRC 错误；LUT `18,991 / 53,200`（35.70%）、FF `33,532 / 106,400`（31.52%）、BRAM `109 / 140`（77.86%）、DSP `28 / 220`（12.73%）。
+- **验证结果**：Vivado `xsim` A–M 全段 **`TB RESULT: PASS`**；实机 `live_verify_all` **PASS（0 失败）**（6 种标准 SC8 回环 + 80/100/122.88 MS/s `ch1`/`ch2` 超频、40 MHz 内部 PPS 节拍精确对齐 `80,000,000` / `100,000,000` / `122,880,000`、回归切回 `2T2R 30.72 MS/s`）；`och bench` 5 s × 16 项 **16/16 PASS（0 溢出 / 0 欠流 / 0 错误）**；`hw_timestamp_test`（30.72 / 61.44 MS/s）**PASS（0 失败）**；MATLAB R2025a MEX 实机验证 **PASS**。
+
+上一版本：**[v2026.12.07](https://github.com/Liren66/OmniCore-SDR-Firmware/releases/tag/v2026.12.07)**（`CH32H417_IP` 1.3 `0x01030002` rev16 `round12to8`，`WNS = +0.037 ns`、`WHS = +0.029 ns`，根除 8-bit 接收端约 `-45 dBFS` 虚假 0 Hz 直流尖峰）。
 
 | 组件 | 版本 | 需要的 OmniCore Host |
 |---|---|---|
-| Zynq `BOOT.bin` | v2026.12.07（`CH32H417_IP` 1.3 `0x01030002` rev16 + `OC_SYNC_AXI` 1.0 + `OC_HOP_ENGINE_AXI` 1.1） | **0.6.0 及以上**；硬件跳频需 **0.9.0+**；UHSIF 训练需 **1.0.1+**；8-bit 零直流偏置收发需 **1.0.3+** |
+| Zynq `BOOT.bin` | v2026.12.25（`CH32H417_IP` 1.3 `0x01030003` + `OC_SYNC_AXI` 1.0 + `OC_HOP_ENGINE_AXI` 1.1；`SDK_CMD_1.4_20261225_OC122_IQ8ALL`） | **0.6.0 及以上**；硬件跳频需 **0.9.0+**；UHSIF 训练需 **1.0.1+**；8-bit 零直流偏置收发需 **1.0.3+**；**全模式 IQ8 与 122.88 MS/s 1R1T 超频需 1.1.0+** |
 | CH32 桥接 | 1.0.1 | USB 升级需 0.5.0 及以上；每次查询 USB-C 电流需 0.7.1 |
 
 需要旧行为（OCH 0.5.x）请使用 v2026.11.03。历次版本与配套关系见 [更新记录](docs/changelog.md)。

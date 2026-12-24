@@ -4741,6 +4741,51 @@ int32_t ad9361_get_trx_clock_chain(struct ad9361_rf_phy *phy,
 	return 0;
 }
 
+int32_t ad9361_apply_oc_122m_regs(struct ad9361_rf_phy *phy, bool enable)
+{
+	struct spi_device *spi = phy->spi;
+	int32_t ret = 0;
+
+	if (!enable) {
+		ret = ad9361_spi_write(spi, REG_BIST_AND_DATA_PORT_TEST_CONFIG, 0x00);
+		phy->oc_122m_active = false;
+		return ret;
+	}
+
+	/* 1R1T LVDS overclock (>61.44..122.88 MSPS) inspired by Nuand bladeRF 2.0:
+	 * widen analog TX/RX BBF and enable undocumented data-port high-rate bits.
+	 * Digital filter bypass (RHB2=0, THB2=0, THB1=0) is programmed by the clock chain. */
+	ret |= ad9361_spi_write(spi, 0x0C2, 0x9F);
+	ret |= ad9361_spi_write(spi, 0x0C3, 0x9F);
+	ret |= ad9361_spi_write(spi, 0x0C4, 0x9F);
+	ret |= ad9361_spi_write(spi, 0x0C5, 0x9F);
+	ret |= ad9361_spi_write(spi, 0x0C6, 0x9F);
+	ret |= ad9361_spi_write(spi, 0x0C7, 0x00);
+	ret |= ad9361_spi_write(spi, 0x0C8, 0x00);
+	ret |= ad9361_spi_write(spi, 0x0C9, 0x00);
+
+	ret |= ad9361_spi_write(spi, 0x1E0, 0x00);
+	ret |= ad9361_spi_write(spi, 0x1E1, 0x00);
+	ret |= ad9361_spi_write(spi, 0x1E2, 0x00);
+	ret |= ad9361_spi_write(spi, 0x1E3, 0x00);
+	ret |= ad9361_spi_write(spi, 0x1E4, 0x00);
+	ret |= ad9361_spi_write(spi, 0x1E5, 0x00);
+	ret |= ad9361_spi_write(spi, 0x1E6, 0x00);
+	ret |= ad9361_spi_write(spi, 0x1E7, 0x00);
+	ret |= ad9361_spi_write(spi, 0x1E8, 0x00);
+	ret |= ad9361_spi_write(spi, 0x1E9, 0x00);
+	ret |= ad9361_spi_write(spi, 0x1EA, 0x00);
+	ret |= ad9361_spi_write(spi, 0x1EB, 0x00);
+	ret |= ad9361_spi_write(spi, 0x1EC, 0x00);
+	ret |= ad9361_spi_write(spi, 0x1ED, 0x00);
+	ret |= ad9361_spi_write(spi, 0x1EE, 0x00);
+	ret |= ad9361_spi_write(spi, 0x1EF, 0x00);
+
+	ret |= ad9361_spi_write(spi, REG_BIST_AND_DATA_PORT_TEST_CONFIG, 0x03);
+	phy->oc_122m_active = (ret == 0);
+	return ret;
+}
+
 /**
  * Calculate the RX and TX path rates to obtain the desired sample rate.
  * @param phy The AD9361 state structure.
@@ -4790,8 +4835,40 @@ int32_t ad9361_calculate_rf_clock_chain(struct ad9361_rf_phy *phy,
 		__func__, tx_sample_rate, tx_intdec, rx_intdec,
 		rate_gov ? "Nominal" : "Highest OSR");
 
-	if (tx_sample_rate > 61440000UL)
-		return -EINVAL;
+	if (tx_sample_rate > 61440000UL) {
+		if (tx_sample_rate > 122880000UL || phy->pdata->rx2tx2 ||
+		    !(phy->pdata->port_ctrl.pp_conf[2] & LVDS_MODE) ||
+		    !phy->bypass_rx_fir || !phy->bypass_tx_fir)
+			return -EINVAL;
+
+		adc_rate = tx_sample_rate * 4U;
+		dac_rate = tx_sample_rate * 2U;
+		if (adc_rate > MAX_ADC_CLK || dac_rate > MAX_DAC_CLK)
+			return -EINVAL;
+
+		div = MAX_BBPLL_DIV;
+		do {
+			bbpll_rate = (uint64_t)adc_rate * div;
+			div >>= 1;
+		} while ((bbpll_rate > MAX_BBPLL_FREQ) && (div >= MIN_BBPLL_DIV));
+		if (bbpll_rate < MIN_BBPLL_FREQ || bbpll_rate > MAX_BBPLL_FREQ)
+			return -EINVAL;
+
+		rx_path_clks[BBPLL_FREQ] = (uint32_t)bbpll_rate;
+		rx_path_clks[ADC_FREQ] = adc_rate;
+		rx_path_clks[R2_FREQ] = adc_rate / 2U;     /* DEC3 /2 */
+		rx_path_clks[R1_FREQ] = adc_rate / 2U;     /* RHB2 /1 bypass */
+		rx_path_clks[CLKRF_FREQ] = tx_sample_rate; /* RHB1 /2 */
+		rx_path_clks[RX_SAMPL_FREQ] = tx_sample_rate;
+
+		tx_path_clks[BBPLL_FREQ] = (uint32_t)bbpll_rate;
+		tx_path_clks[DAC_FREQ] = dac_rate;         /* ADC /2 */
+		tx_path_clks[T2_FREQ] = tx_sample_rate;    /* THB3 /2 */
+		tx_path_clks[T1_FREQ] = tx_sample_rate;    /* THB2 /1 bypass */
+		tx_path_clks[CLKTF_FREQ] = tx_sample_rate; /* THB1 /1 bypass */
+		tx_path_clks[TX_SAMPL_FREQ] = tx_sample_rate;
+		return 0;
+	}
 
 	clktf = tx_sample_rate * tx_intdec;
 	clkrf = tx_sample_rate * rx_intdec * (phy->rx_eq_2tx ? 2 : 1);

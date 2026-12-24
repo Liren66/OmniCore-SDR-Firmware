@@ -91,7 +91,7 @@ Zynq no-OS 程序在 PL UART16550 上提供文本命令行。主机经 CH32 的 
 | `rx_channel?/=` | 0 关闭上传，1 RX1，2 RX2，3 双通道 |
 | `tx_channel?/=` | 0 停止发射，1 TX1，2 TX2，3 双通道 |
 | `tx_source?/=` | 0 DDS，1 USB；只选源，不启动 |
-| `iq_format?/=` | 12（默认）或 8。8 位只用于 2T2R 且 TX 源为 USB |
+| `iq_format?/=` | 12（默认）或 8。`CH32H417_IP 0x01030003+`（`iq8_all_modes=1`）支持全部单/双通道组合（`1R/1T/2R/2T/1T1R/2R1T/2T1R/2T2R`），返回 `scope=all`；旧位流仅限 2T2R USB TX（`scope=2tx2rx`） |
 | `usb_data_en?/= <rx> <tx>` | 打开或关闭 USB 上传 / 下载方向 |
 | `tx_enable?/=` | 1 启动发射。USB 源时会等待 FPGA 报告 TX 已开始播放（STATUS0 bit11） |
 | `usb_status?`、`usb_irq?` | 桥接 IP 状态、FIFO 水位、错误历史与中断诊断 |
@@ -243,4 +243,5 @@ OCH 在发出 `tx_enable=1` 之前，会自行等待约一块数据进入 FIFO�
 - 修改采样率、FIR、RX DC/IQ 校正、参考源、LO 源前，必须 `tx_enable=0` 并 `usb_data_en=0 0`，否则返回 `ERR busy ...`。
 - 修改 RX 通道前先停上传；修改 TX 通道或数据源前先停 TX 和 USB TX。
 - 修改采样率后硬件时间作废，SDK 在 250 ms 内上报 `time_invalidated`，需要重新设置时间。
-- `iq_format=8` 要求 `rx_channel=3`、`tx_channel=3`、`tx_source=1`，切换前需停流。
+- `iq_format=8` 切换前需停流；在 `CH32H417_IP 0x01030003+` 上支持全部通道组合，旧位流要求 `rx_channel=3`、`tx_channel=3`、`tx_source=1`。
+- `clock_sample_rate=` 支持最高 `122880000` Hz（`>61.44..122.88 MS/s` 仅限单通道 `1R1T` 超频模式，须关闭 FIR、禁止跳频，且保持 `0x010 = 0xC8` `RX_FRAME_PULSE_MODE=1`）。
