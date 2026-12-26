@@ -1,7 +1,7 @@
 /* Ultra-wideband FDD 10k+ hops/s frequency hopping engine (OC_HOP_ENGINE_AXI 1.0).
  *
  * Pre-calibrates arbitrary RX/TX frequency dictionaries (up to 1024 RX + 1024 TX
- * channels across 70 MHz - 6 GHz) and cyclic sequences (up to 8192 steps) into PL
+ * channels across 47 MHz - 6.2 GHz) and cyclic sequences (up to 8192 steps) into PL
  * Block RAM, then hands SPI and CTRL_IN[3:0] to OC_HOP_ENGINE_AXI for sample-exact
  * hardware hopping without PS or Host intervention.
  */
@@ -912,7 +912,7 @@ int sdr_hop_execute(const char *line)
             !(p = parse_i64(p, &sg)) || !at_end(p) || (uint32_t)a != hop_tbl.token || b > 1U)
             return sdr_command_error("hop_ch_invalid_args", -1);
         dir = (unsigned)b; idx = (unsigned)c;
-        if (idx >= (dir ? hop_tbl.tx_n : hop_tbl.rx_n) || d < 70000000ULL || d > 6000000000ULL)
+        if (idx >= (dir ? hop_tbl.tx_n : hop_tbl.rx_n) || d < MIN_CARRIER_FREQ_HZ || d > MAX_CARRIER_FREQ_HZ)
             return sdr_command_error("hop_ch_out_of_range", -1);
         HopChan *ch = dir ? &hop_tbl.tx[idx] : &hop_tbl.rx[idx];
         ch->freq_hz = d;

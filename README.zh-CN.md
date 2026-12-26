@@ -19,8 +19,8 @@ OmniCore SDR 的板端固件与下载工具仓库。OmniCore SDR 是一块基于
 
 | 类别 | 说明 |
 |---|---|
-| 射频 | AD9361 2R2T（芯片 LO 范围 70 MHz – 6 GHz），标准最高 61.44 MS/s（1R1T 超频最高 **122.88 MS/s**，旁路 FIR、宽带 BBF）；支持外部 RX/TX LO（J11/J10）、自定义 FIR（`v2026.12.02` 起上电默认关闭）、RX DC/IQ 跟踪校正 |
-| 硬件跳频 | PL 跳频引擎 `OC_HOP_ENGINE_AXI` v1.1（`0x43C40000`），70 MHz – 6 GHz 样点精确同步跳频：双向 FDD 最高 10,000 跳/秒（`100–100,000 µs`），单向 RX/TX 最高 20,000 跳/秒（`50–100,000 µs`），支持不断流在线热切换（>61.44 MS/s 超频时禁用） |
+| 射频 | AD9361 2R2T（`v2026.12.26` 起内部 LO 范围 **`47 MHz – 6.2 GHz`**，外部 LO 保持 70 MHz – 4 GHz），标准最高 61.44 MS/s（1R1T 超频最高 **122.88 MS/s**，旁路 FIR、宽带 BBF）；支持外部 RX/TX LO（J11/J10）、自定义 FIR（`v2026.12.02` 起上电默认关闭）、RX DC/IQ 跟踪校正 |
+| 硬件跳频 | PL 跳频引擎 `OC_HOP_ENGINE_AXI` v1.1（`0x43C40000`），47 MHz – 6.2 GHz 样点精确同步跳频：双向 FDD 最高 10,000 跳/秒（`100–100,000 µs`），单向 RX/TX 最高 20,000 跳/秒（`50–100,000 µs`），支持不断流在线热切换（>61.44 MS/s 超频时禁用） |
 | 数据传输 | USB 3.0，每个 16 KiB 块带 16 字节头（序号、有效样点数、64 位时间戳），块内整数个样点；12 bit 或**全模式 IQ8**（`1R/1T/2R/2T/1T1R/2R1T/2T1R/2T2R`，单通道 FIFO 深化至 `4096×96`） |
 | 吞吐 | **全模式 IQ8 均达 61.44 MS/s**（0 错误）；**122.88 MS/s 1R1T 超频**：1R/1T 12bit（`367.7 MB/s`）、1R/1T 8bit（`245.1 MB/s`）、1T1R 8bit 全双工（`245.19 + 245.19 = 490.38 MB/s`，0 错误）；1T2R 58.5 MS/s，2T1R 58 MS/s；2T2R 12 bit 44 MS/s（UHSIF 总线上限约 533 MB/s） |
 | 时间与同步 | 64 位样点计数器；外部 PPS（J6）或内部 PPS 对时；定时 RX、定时 TX 突发；溢出丢样数精确可知；带时间的 TX 完成/迟到/欠流事件 |
@@ -31,15 +31,15 @@ OmniCore SDR 的板端固件与下载工具仓库。OmniCore SDR 是一块基于
 
 ## 当前版本
 
-**[v2026.12.25.1](https://github.com/Liren66/OmniCore-SDR-Firmware/releases/tag/v2026.12.25.1)**：仅更新 `BOOT.bin` 中的 Zynq no-OS 应用（**`SDK_CMD_1.4_20261225_OC122_IQ8ALL`**）；FPGA 位流（`CH32H417_IP` 1.3 `0x01030003`）与 CH32 桥接固件（**1.0.1**）与 `v2026.12.25` 相同。修复 `122.88 MS/s` `1R1T` 超频下模拟前端宽带 BBF 被覆盖的问题（推荐配合 **[OmniCore Host 1.1.1](https://github.com/Liren66/OmniCore-SDR-Host/releases/tag/v1.1.1)**）：
-- **超频期间宽带模拟 BBF / TIA / TX 二级滤波器保持（`v2026.12.25.1`）**：`ad9361_update_rf_bandwidth()`、`ad9361_tx_quad_calib()`、`TX_QUAD_CAL` 与 `sdr_fir_program()` 在 `oc_122m_active` 时固定以 `56 MHz` 最宽基线校准（`0x0D0=0x57, 0x0D1=0x0C, 0x1DB=0x20`）并重应用 `ad9361_apply_oc_122m_regs(true)`（`0x0C2..0x0C6=0x9F, 0x0C7..0x0C9=0x00, 0x1E2=0x00, 0x3F6=0x03`），`ad9361_bist_prbs()` 同时保留 `0x3F6[1:0]=0x03`；退出超频干净恢复逻辑带宽与 `0x3F6=0x00`。
-- **实机验证**：超频态下显式设置 `rx/tx_rf_bandwidth=28M,18M` 全部 22 个寄存器逐位不变；`och selftest` 通过并保留 `0x3F6=0x03`；3 s `1T1R 8-bit @ 122.88 MS/s` 吞吐 `244.59/244.61 MB/s`（0 OVF/UDF/ERR）；接收噪底 PSD 在 `±5..±20 MHz` 平坦（`~1 dB`），`±25 MHz` 仅 `-1.47/-2.07 dB`；退出干净恢复 `30.72 MS/s 2R2T bw=18M`。
+**[v2026.12.26](https://github.com/Liren66/OmniCore-SDR-Firmware/releases/tag/v2026.12.26)**：仅更新 `BOOT.bin` 中的 Zynq no-OS 应用（**`SDK_CMD_1.4_20261225_OC122_IQ8ALL`**）；FPGA 位流（`CH32H417_IP` 1.3 `0x01030003`）与 CH32 桥接固件（**1.0.1**）与 `v2026.12.25` 相同。将 AD9361 **内部本振范围拓展至 `47 MHz – 6.2 GHz`**（外部 LO 按 UG-570 保持 `70 MHz – 4 GHz`，推荐配合 **[OmniCore Host 1.1.2](https://github.com/Liren66/OmniCore-SDR-Host/releases/tag/v1.1.2)**）：
+- **RFPLL 修复与范围拓展（`v2026.12.26`）**：修复 `ad9361_calc_rfpll_int_divder()`（严格限定 `vco_div ∈ [0, 6]`，防止 `>6 GHz` 出现 `÷1` 及 `<46.875 MHz` 写入 `7=关闭 LO`）；钳位 `ad9361_rfpll_vco_init()` 中 `SynthLUT` 查表索引；扩展 `ad9361_adi_gt_info[]` 高端增益表上限至 `MAX_CARRIER_FREQ_HZ`；将 VCO 锁相超时收紧至 `~120 ms` 并在失锁时自动回滚恢复上一锁定频点；`ad9361_api.c` 对 `EXT_LO` 保持 `70 MHz – 4 GHz` 保护。
+- **实机验证（`OMNICORE1972907D`，AD9361 `20.2–21.9 °C`）**：全频段扫频确认 `47 MHz – 6200 MHz` 全程零电荷泵过压（`0x247=0x02`, `0x287=0x02`）、5/5 往返调谐锁定、回读精度 `±2 Hz`；`46 MHz` / `6250 MHz` 被干净拒绝；`47 MHz` 下切 `EXT_LO` 被干净拦截；`10 MS/s` 抓包与 2 s `122.88 MS/s 1R1T 8-bit` 全双工压测（`47 MHz` `244.01/243.89 MB/s`、`6200 MHz` `243.89/244.02 MB/s`）均 **0 OVF / 0 UDF / 0 ERR**；`och selftest` PASS。
 
-上一版本：**[v2026.12.25](https://github.com/Liren66/OmniCore-SDR-Firmware/releases/tag/v2026.12.25)**（`CH32H417_IP` 1.3 **`0x01030003`**，全模式 IQ8 单通道 `4096×96` FIFO 与 `122.88 MS/s` `1R1T` 超频，`WNS = +0.089 ns`、`WHS = +0.020 ns`、`WPWS = +0.264 ns`，LUT `35.70%`、FF `31.52%`、BRAM `109/140`）。
+上一版本：**[v2026.12.25.1](https://github.com/Liren66/OmniCore-SDR-Firmware/releases/tag/v2026.12.25.1)**（修复 `122.88 MS/s` 超频期间宽带模拟 BBF/TIA/TX2 与 `0x3F6` 保持；FPGA 位流 `0x01030003` 同 `v2026.12.25`）。
 
 | 组件 | 版本 | 需要的 OmniCore Host |
 |---|---|---|
-| Zynq `BOOT.bin` | v2026.12.25.1（`CH32H417_IP` 1.3 `0x01030003` + `OC_SYNC_AXI` 1.0 + `OC_HOP_ENGINE_AXI` 1.1；`SDK_CMD_1.4_20261225_OC122_IQ8ALL`） | **0.6.0 及以上**；硬件跳频需 **0.9.0+**；UHSIF 训练需 **1.0.1+**；8-bit 零直流偏置收发需 **1.0.3+**；**全模式 IQ8 与 122.88 MS/s 1R1T 超频需 1.1.0+（宽带 BBF 顺序修复推荐 1.1.1）** |
+| Zynq `BOOT.bin` | v2026.12.26（`CH32H417_IP` 1.3 `0x01030003` + `OC_SYNC_AXI` 1.0 + `OC_HOP_ENGINE_AXI` 1.1；`SDK_CMD_1.4_20261225_OC122_IQ8ALL`） | **0.6.0 及以上**；硬件跳频需 **0.9.0+**；UHSIF 训练需 **1.0.1+**；8-bit 零直流偏置收发需 **1.0.3+**；全模式 IQ8 与 122.88 MS/s 1R1T 超频需 **1.1.0+**（宽带 BBF 顺序修复推荐 `1.1.1+`）；**47 MHz – 6.2 GHz 内部 LO 需 1.1.2** |
 | CH32 桥接 | 1.0.1 | USB 升级需 0.5.0 及以上；每次查询 USB-C 电流需 0.7.1 |
 
 需要旧行为（OCH 0.5.x）请使用 v2026.11.03。历次版本与配套关系见 [更新记录](docs/changelog.md)。

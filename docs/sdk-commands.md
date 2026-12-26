@@ -140,7 +140,7 @@ ticks 是十进制 64 位无符号整数，1 tick = 1 个样点。详见 [hw-tim
 
 ### 万跳高速全双工跳频（1.3 新增）
 
-需要 FPGA 带 `OC_HOP_ENGINE_AXI` v1.1（`system_info?` 中包含 `hop=1 max_dict=1024 max_seq=8192 hot_timing=1`）。用于 70 MHz – 6 GHz 超宽带同节拍硬件跳频：单向 RX/TX 驻留时间 `50–100,000 µs`（最高 `20,000 hops/s`），双向 FDD 驻留时间 `100–100,000 µs`（最高 `10,000 hops/s`），支持不断流在线原子热切换：
+需要 FPGA 带 `OC_HOP_ENGINE_AXI` v1.1（`system_info?` 中包含 `hop=1 max_dict=1024 max_seq=8192 hot_timing=1`）。用于 47 MHz – 6.2 GHz 超宽带同节拍硬件跳频（`v2026.12.26` 起，此前为 70 MHz – 6 GHz）：单向 RX/TX 驻留时间 `50–100,000 µs`（最高 `20,000 hops/s`），双向 FDD 驻留时间 `100–100,000 µs`（最高 `10,000 hops/s`），支持不断流在线原子热切换：
 
 | 命令 | 说明 |
 |---|---|

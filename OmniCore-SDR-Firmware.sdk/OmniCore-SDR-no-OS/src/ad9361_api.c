@@ -831,7 +831,7 @@ int32_t ad9361_set_rx_lo_freq (struct ad9361_rf_phy *phy,
 			       uint64_t lo_freq_hz)
 {
 	int32_t ret;
-	if (!phy || lo_freq_hz < MIN_CARRIER_FREQ_HZ ||
+	if (!phy || lo_freq_hz < (phy->pdata->use_ext_rx_lo ? 70000000ULL : MIN_CARRIER_FREQ_HZ) ||
 	    lo_freq_hz > (phy->pdata->use_ext_rx_lo ? 4000000000ULL : MAX_CARRIER_FREQ_HZ))
 		return -EINVAL;
 
@@ -917,7 +917,7 @@ static int32_t ad9361_set_lo_int_ext(struct ad9361_rf_phy *phy, bool tx,
 	internal_rate = tx ? phy->current_tx_lo_freq : phy->current_rx_lo_freq;
 	/* UG-570: 140 MHz..8 GHz at EXT_LO_IN gives 70 MHz..4 GHz RF.
 	 * This board does not control or measure an external LO generator. */
-	if (int_ext && !old && (ad9361_from_clk(internal_rate) < MIN_CARRIER_FREQ_HZ ||
+	if (int_ext && !old && (ad9361_from_clk(internal_rate) < 70000000ULL ||
 		ad9361_from_clk(internal_rate) > 4000000000ULL)) return -EINVAL;
 	ret = ad9361_clk_mux_set_parent(phy->ref_clk_scale[source], int_ext);
 	if (ret < 0) return ret;
@@ -1543,7 +1543,7 @@ int32_t ad9361_set_tx_lo_freq (struct ad9361_rf_phy *phy,
 			       uint64_t lo_freq_hz)
 {
 	int32_t ret;
-	if (!phy || lo_freq_hz < MIN_CARRIER_FREQ_HZ ||
+	if (!phy || lo_freq_hz < (phy->pdata->use_ext_tx_lo ? 70000000ULL : MIN_CARRIER_FREQ_HZ) ||
 	    lo_freq_hz > (phy->pdata->use_ext_tx_lo ? 4000000000ULL : MAX_CARRIER_FREQ_HZ))
 		return -EINVAL;
 

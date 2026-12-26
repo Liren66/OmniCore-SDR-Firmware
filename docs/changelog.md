@@ -6,7 +6,8 @@
 
 | 发布 | FPGA `CH32H417_IP` | SDK 标识 | CH32 桥接 | OmniCore Host |
 |---|---|---|---|---|
-| **v2026.12.25.1** | 1.3（`0x01030003`，位流不变）+ OC_SYNC_AXI 1.0 + **OC_HOP_ENGINE_AXI 1.1** | `SDK_CMD_1.4_20261225_OC122_IQ8ALL`（修复超频下宽带 BBF/TIA/TX2 与 `0x3F6` 保持） | 1.0.1 | 0.6.0+；跳频 0.9.0+；UHSIF 训练 1.0.1+；全模式 IQ8 与 122.88 MS/s 1R1T 超频推荐 **1.1.1** |
+| **v2026.12.26** | 1.3（`0x01030003`，位流不变）+ OC_SYNC_AXI 1.0 + **OC_HOP_ENGINE_AXI 1.1** | `SDK_CMD_1.4_20261225_OC122_IQ8ALL`（拓展内部 LO 至 **47 MHz – 6.2 GHz** + RFPLL 修复） | 1.0.1 | 0.6.0+；跳频 0.9.0+；UHSIF 训练 1.0.1+；全模式 IQ8 与 122.88 MS/s 超频 1.1.0+/1.1.1；**47 MHz – 6.2 GHz 内部 LO 需 1.1.2** |
+| v2026.12.25.1 | 1.3（`0x01030003`，位流不变）+ OC_SYNC_AXI 1.0 + **OC_HOP_ENGINE_AXI 1.1** | `SDK_CMD_1.4_20261225_OC122_IQ8ALL`（修复超频下宽带 BBF/TIA/TX2 与 `0x3F6` 保持） | 1.0.1 | 0.6.0+；跳频 0.9.0+；UHSIF 训练 1.0.1+；全模式 IQ8 与 122.88 MS/s 1R1T 超频推荐 **1.1.1** |
 | v2026.12.25 | 1.3（`0x01030003`，全模式 IQ8 单通道 4096×96 FIFO + 1R1T 122.88 MS/s 超频）+ OC_SYNC_AXI 1.0 + **OC_HOP_ENGINE_AXI 1.1** | `SDK_CMD_1.4_20261225_OC122_IQ8ALL` | 1.0.1 | 0.6.0+；跳频 0.9.0+；UHSIF 训练 1.0.1+；全模式 IQ8 与 122.88 MS/s 1R1T 超频需 **1.1.0+** |
 | v2026.12.07 | 1.3（`0x01030002` rev16，RX IQ8 对称奇偶舍入 `round12to8` 消除 -45 dBFS 直流偏置）+ OC_SYNC_AXI 1.0 + **OC_HOP_ENGINE_AXI 1.1** | `SDK_CMD_1.3_20261202_HOP` | 1.0.1 | 0.6.0+；跳频 0.9.0+；`och uhsif-train` 1.0.1+；8-bit 零偏置收发推荐 **1.0.3+** |
 | v2026.12.03.1 | 1.3（`0x01030002`，逐位 IDELAYE2 训练 + RX PRBS-32）+ OC_SYNC_AXI 1.0 + **OC_HOP_ENGINE_AXI 1.1** | `SDK_CMD_1.3_20261202_HOP`（新增 `uhsif_train=1`） | 1.0.1 | 0.6.0+；跳频需 0.9.0+；`och uhsif-train` 需 **1.0.1+** |
@@ -20,6 +21,22 @@
 | v2026.10.29 / .1 | 1.1 | `SDK_CMD_1.0_20261026_VCXO` | 无版本号、无 Bootloader | 0.5.x 及以前 |
 
 `BOOT.bin` 与 OmniCore Host 必须按上表配套；CH32 桥接固件对数据内容透明，与 Zynq 固件版本无关。
+
+## v2026.12.26：拓展 AD9361 内部本振范围至 `47 MHz – 6.2 GHz`（含 RFPLL 修复）
+
+仅更新 `BOOT.bin` 中的 Zynq no-OS 应用；FPGA 位流（`CH32H417_IP` 1.3 `0x01030003`）与 CH32 桥接固件（`1.0.1`）均保持不变。外部本振（`EXT_LO`）仍按 UG-570 保持 `70 MHz – 4 GHz`。推荐配合 **[OmniCore Host 1.1.2](https://github.com/Liren66/OmniCore-SDR-Host/releases/tag/v1.1.2)** 使用。
+
+- **RFPLL 底层修复与范围拓展（`ad9361.h`、`ad9361.c`、`ad9361_api.c`、`command.c`、`sdr_hop.c`）**：
+  - 将 `MIN_CARRIER_FREQ_HZ` / `MAX_CARRIER_FREQ_HZ`、控制台命令 `rx_lo_freq=` / `tx_lo_freq=` 及跳频字典边界统一更新为 `47 MHz – 6.2 GHz`。
+  - 修复 `ad9361_calc_rfpll_int_divder()`：严格限定 `vco_div ∈ [0, 6]`（`÷2 .. ÷128`），避免 `>6 GHz` 算出 `-1` 以及 `<46.875 MHz` 算出 `7`（关闭 LO 分频器）。
+  - 钳位 `ad9361_rfpll_vco_init()` 中 `SynthLUT` 查表索引防止越界；将 `ad9361_adi_gt_info[]` 高端完整/分离增益表 `.end` 扩展到 `MAX_CARRIER_FREQ_HZ`。
+  - 将 `ad9361_check_cal_done()` 对 VCO 锁相状态的超时由 `2.4 s` 收紧至 `~120 ms`；在 `ad9361_rfpll_int_set_rate()` 失败时恢复 `cached_*_rfpll_div`、`current_*_lo_freq` 并重锁至上一有效频点。
+  - `ad9361_api.c` 保持 `EXT_LO` 严格限制在 `70 MHz – 4 GHz`。
+- **板上实测（`OMNICORE1972907D`，AD9361 `20.2–21.9 °C`）**：
+  - 探索扫频确认硬失锁悬崖为 `42.75 MHz` / `6490–6500 MHz`；最终选取零电荷泵过压的稳健区间 **`47 MHz – 6200 MHz`**（全程 `0x247=0x02`, `0x287=0x02`，5/5 往返调谐锁定，回读精度 `±2 Hz`）。
+  - `46 MHz` / `6250 MHz` 干净拒绝；`47 MHz` 下切 `EXT_LO` 干净拦截并保持内部 LO 锁定。
+  - `och rx`（`10 MS/s / sc16 / 0.1 s`）于 `47 MHz`、`6200 MHz` 均 0 错误。
+  - 2 s `och bench`（`122.88 MS/s 1R1T 8-bit`）：`47 MHz` `244.01 / 243.89 MB/s`、`6200 MHz` `243.89 / 244.02 MB/s`，**0 溢出 / 0 欠流 / 0 错误**；`och selftest` PASS。
 
 ## v2026.12.25.1：修复 `122.88 MS/s` 超频下宽带模拟 BBF / TIA / TX 二级滤波器保持
 

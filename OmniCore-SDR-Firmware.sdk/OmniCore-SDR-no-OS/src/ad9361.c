@@ -614,7 +614,7 @@ struct gain_table_info ad9361_adi_gt_info[] = {
 		.tab = (uint8_t (*)[3]) full_gain_table[TBL_1300_4000_MHZ],
 	},{
 		.start = 4000000000ULL,
-		.end = 6000000000ULL,
+		.end = MAX_CARRIER_FREQ_HZ,
 		.max_index = SIZE_FULL_TABLE,
 		.abs_gain_tbl = (int8_t *) &full_gain_table_abs_gain[TBL_4000_6000_MHZ],
 		.tab = (uint8_t (*)[3]) full_gain_table[TBL_4000_6000_MHZ],
@@ -635,7 +635,7 @@ struct gain_table_info ad9361_adi_gt_info[] = {
 		.tab = (uint8_t (*)[3]) split_gain_table[TBL_1300_4000_MHZ],
 	},{
 		.start = 4000000000ULL,
-		.end = 6000000000ULL,
+		.end = MAX_CARRIER_FREQ_HZ,
 		.max_index = SIZE_SPLIT_TABLE,
 		.split_table = 1,
 		.abs_gain_tbl = (int8_t *) &split_gain_table_abs_gain[TBL_4000_6000_MHZ],
@@ -1257,7 +1257,8 @@ void ad9361_get_bist_tone(struct ad9361_rf_phy *phy,
 static int32_t ad9361_check_cal_done(struct ad9361_rf_phy *phy, uint32_t reg,
 				     uint32_t mask, uint32_t done_state)
 {
-	uint32_t timeout = 20000; /* RFDC_CAL can take long */
+	uint32_t timeout = (reg == REG_RX_CP_OVERRANGE_VCO_LOCK ||
+			    reg == REG_TX_CP_OVERRANGE_VCO_LOCK) ? 1000 : 20000; /* VCO lock ~120ms; RFDC_CAL can take long */
 	int32_t state;
 
 	do {
@@ -1827,6 +1828,8 @@ static int32_t ad9361_rfpll_vco_init(struct ad9361_rf_phy *phy,
 
 	while (i < SYNTH_LUT_SIZE && tab[i].VCO_MHz > vco_freq)
 		i++;
+	if (i >= SYNTH_LUT_SIZE)
+		i = SYNTH_LUT_SIZE - 1;
 
 	dev_dbg(&phy->spi->dev, "%s : freq %d MHz : index %"PRId32,
 		__func__, tab[i].VCO_MHz, i);
@@ -6817,9 +6820,10 @@ static int32_t ad9361_calc_rfpll_int_divder(struct ad9361_rf_phy *phy,
 	if (ret)
 		return ret;
 
-	div = -1;
+	div = 0;
+	freq <<= 1; /* Mandatory minimum /2 quadrature divider: vco_div = 0 -> f_VCO = 2 * f_LO */
 
-	while (freq <= MIN_VCO_FREQ_HZ) {
+	while (freq <= MIN_VCO_FREQ_HZ && div < 6) {
 		freq <<= 1;
 		div++;
 	}
@@ -6932,7 +6936,11 @@ int32_t ad9361_rfpll_int_set_rate(struct refclk_scale *clk_priv, uint32_t rate,
 	uint64_t vco = 0;
 	uint8_t buf[5];
 	uint32_t reg, div_mask, lock_reg, fract = 0, integer = 0;
+	uint32_t prev_rate;
+	uint8_t prev_div;
+	bool is_tx;
 	int32_t vco_div, ret, fixup_other;
+	static bool restoring = false;
 
 	dev_dbg(&clk_priv->spi->dev,
 		"%s: %s Rate %"PRIu32" Hz Parent Rate %"PRIu32" Hz",
@@ -6950,6 +6958,9 @@ int32_t ad9361_rfpll_int_set_rate(struct refclk_scale *clk_priv, uint32_t rate,
 
 	switch (clk_priv->source) {
 	case RX_RFPLL_INT:
+		is_tx = false;
+		prev_div = phy->cached_rx_rfpll_div;
+		prev_rate = phy->current_rx_lo_freq;
 		reg = REG_RX_FRACT_BYTE_2;
 		lock_reg = REG_RX_CP_OVERRANGE_VCO_LOCK;
 		div_mask = RX_VCO_DIVIDER(~0);
@@ -6957,6 +6968,9 @@ int32_t ad9361_rfpll_int_set_rate(struct refclk_scale *clk_priv, uint32_t rate,
 		phy->current_rx_lo_freq = rate;
 		break;
 	case TX_RFPLL_INT:
+		is_tx = true;
+		prev_div = phy->cached_tx_rfpll_div;
+		prev_rate = phy->current_tx_lo_freq;
 		reg = REG_TX_FRACT_BYTE_2;
 		lock_reg = REG_TX_CP_OVERRANGE_VCO_LOCK;
 		div_mask = TX_VCO_DIVIDER(~0);
@@ -7046,6 +7060,21 @@ int32_t ad9361_rfpll_int_set_rate(struct refclk_scale *clk_priv, uint32_t rate,
 		}
 
 	} while (fixup_other);
+
+	if (ret < 0) {
+		if (is_tx) {
+			phy->cached_tx_rfpll_div = prev_div;
+			phy->current_tx_lo_freq = prev_rate;
+		} else {
+			phy->cached_rx_rfpll_div = prev_div;
+			phy->current_rx_lo_freq = prev_rate;
+		}
+		if (!restoring && prev_rate != 0 && prev_rate != rate) {
+			restoring = true;
+			ad9361_rfpll_int_set_rate(clk_priv, prev_rate, parent_rate);
+			restoring = false;
+		}
+	}
 
 	if (phy->pdata->tdd_skip_vco_cal) {
 		int32_t restore = ad9361_trx_vco_cal_control(phy, clk_priv->source == TX_RFPLL_INT, false);
