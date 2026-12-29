@@ -225,6 +225,9 @@ module axi_ad9361 #(
   // internal signals
 
   wire            adc_ddr_edgesel_s;
+  wire            adc_iq8_en_s;
+  wire            adc_iq8_ch0_active_s;
+  wire            adc_iq8_ch1_active_s;
   wire            adc_valid_s;
   wire            adc_valid_i0_s;
   wire            adc_valid_q0_s;
@@ -459,10 +462,26 @@ module axi_ad9361 #(
   assign adc_data_i1 = adc_data_i1_int;
   assign adc_data_q1 = adc_data_q1_int;
 
+  function [7:0] round12to8;
+    input [11:0] s;
+    reg [7:0] hi;
+    reg [3:0] lo;
+    reg inc;
+    begin
+      hi = s[11:4];
+      lo = s[3:0];
+      inc = (lo > 4'd8) || ((lo == 4'd8) && hi[0]);
+      round12to8 = (inc && (hi != 8'h7F)) ? (hi + 8'd1) : hi;
+    end
+  endfunction
+
+  assign adc_iq8_ch0_active_s = adc_iq8_en_s & adc_enable_i0 & ~adc_enable_q0;
+  assign adc_iq8_ch1_active_s = adc_iq8_en_s & adc_enable_i1 & ~adc_enable_q1;
+
   always @(posedge clk) begin
-    adc_data_i0_int <= adc_data_i0_s;
+    adc_data_i0_int <= adc_iq8_ch0_active_s ? {round12to8(adc_data_q0_s[11:0]), round12to8(adc_data_i0_s[11:0])} : adc_data_i0_s;
     adc_data_q0_int <= adc_data_q0_s;
-    adc_data_i1_int <= adc_data_i1_s;
+    adc_data_i1_int <= adc_iq8_ch1_active_s ? {round12to8(adc_data_q1_s[11:0]), round12to8(adc_data_i1_s[11:0])} : adc_data_i1_s;
     adc_data_q1_int <= adc_data_q1_s;
   end
 
@@ -583,6 +602,7 @@ module axi_ad9361 #(
     .adc_data (adc_data_s),
     .adc_status (adc_status_s),
     .adc_r1_mode (adc_r1_mode),
+    .adc_iq8_en (adc_iq8_en_s),
     .adc_ddr_edgesel (adc_ddr_edgesel_s),
     .dac_data (dac_data_s),
     .up_dld (up_adc_dld_s),

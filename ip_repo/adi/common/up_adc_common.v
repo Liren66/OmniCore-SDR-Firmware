@@ -56,6 +56,7 @@ module up_adc_common #(
   input               adc_clk,
   output              adc_rst,
   output              adc_r1_mode,
+  output              adc_iq8_en,
   output              adc_ddr_edgesel,
   output              adc_pin_mode,
   input               adc_status,
@@ -123,6 +124,7 @@ module up_adc_common #(
   reg                 up_adc_sync = 'd0;
   reg                 up_adc_sref_sync = 'd0;
   reg                 up_adc_r1_mode = 'd0;
+  reg                 up_adc_iq8_en = 'd0;
   reg                 up_adc_ddr_edgesel = 'd0;
   reg                 up_adc_pin_mode = 'd0;
   reg                 up_status_ovf = 'd0;
@@ -169,6 +171,7 @@ module up_adc_common #(
       up_adc_sync <= 'd0;
       up_adc_sref_sync <= 'd0;
       up_adc_r1_mode <= 'd0;
+      up_adc_iq8_en <= 'd0;
       up_adc_ddr_edgesel <= 'd0;
       up_adc_pin_mode <= 'd0;
       up_pps_irq_mask <= 1'b1;
@@ -196,6 +199,7 @@ module up_adc_common #(
         up_adc_sync <= up_wdata[3];
       end
       if ((up_wreq_s == 1'b1) && (up_waddr[7:0] == 8'h11)) begin
+        up_adc_iq8_en <= up_wdata[16];
         up_adc_sref_sync <= up_wdata[4];
         up_adc_r1_mode <= up_wdata[2];
         up_adc_ddr_edgesel <= up_wdata[1];
@@ -374,7 +378,7 @@ module up_adc_common #(
           8'h03: up_rdata_int <= CONFIG;
           8'h04: up_rdata_int <= {31'b0, up_pps_irq_mask};
           8'h10: up_rdata_int <= {29'd0, up_adc_clk_enb, up_mmcm_resetn, up_resetn};
-          8'h11: up_rdata_int <= {27'd0, up_adc_sref_sync, up_adc_sync, up_adc_r1_mode,
+          8'h11: up_rdata_int <= {15'd0, up_adc_iq8_en, 11'd0, up_adc_sref_sync, up_adc_sync, up_adc_r1_mode,
                                   up_adc_ddr_edgesel, up_adc_pin_mode};
           8'h15: up_rdata_int <= up_adc_clk_count_s;
           8'h16: up_rdata_int <= adc_clk_ratio;
@@ -408,10 +412,11 @@ module up_adc_common #(
 
   // adc control & status
 
-  up_xfer_cntrl #(.DATA_WIDTH(37)) i_xfer_cntrl (
+  up_xfer_cntrl #(.DATA_WIDTH(38)) i_xfer_cntrl (
     .up_rstn (up_rstn),
     .up_clk (up_clk),
-    .up_data_cntrl ({ up_adc_sref_sync,
+    .up_data_cntrl ({ up_adc_iq8_en,
+                      up_adc_sref_sync,
                       up_adc_sync,
                       up_adc_start_code,
                       up_adc_r1_mode,
@@ -420,7 +425,8 @@ module up_adc_common #(
     .up_xfer_done (up_cntrl_xfer_done_s),
     .d_rst (adc_rst),
     .d_clk (adc_clk),
-    .d_data_cntrl ({  adc_sref_sync,
+    .d_data_cntrl ({  adc_iq8_en,
+                      adc_sref_sync,
                       adc_sync,
                       adc_start_code,
                       adc_r1_mode,

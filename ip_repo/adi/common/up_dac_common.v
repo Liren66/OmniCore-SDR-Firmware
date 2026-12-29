@@ -61,6 +61,7 @@ module up_dac_common #(
   output              dac_par_type,
   output              dac_par_enb,
   output              dac_r1_mode,
+  output              dac_iq8_en,
   output              dac_datafmt,
   output      [15:0]  dac_datarate,
   input               dac_status,
@@ -119,6 +120,7 @@ module up_dac_common #(
   reg             up_dac_par_type = 'd0;
   reg             up_dac_par_enb = 'd0;
   reg             up_dac_r1_mode = 'd0;
+  reg             up_dac_iq8_en = 'd0;
   reg             up_dac_datafmt = 'd0;
   reg     [15:0]  up_dac_datarate = 'd0;
   reg             up_dac_frame = 'd0;
@@ -176,6 +178,7 @@ module up_dac_common #(
       up_dac_par_type <= 'd0;
       up_dac_par_enb <= 'd0;
       up_dac_r1_mode <= 'd0;
+      up_dac_iq8_en <= 'd0;
       up_dac_datafmt <= 'd0;
       up_dac_datarate <= 'd0;
       up_dac_frame <= 'd0;
@@ -205,6 +208,7 @@ module up_dac_common #(
         up_dac_sync <= up_wdata[0];
       end
       if ((up_wreq_s == 1'b1) && (up_waddr[7:0] == 8'h12)) begin
+        up_dac_iq8_en <= up_wdata[16];
         up_dac_par_type <= up_wdata[7];
         up_dac_par_enb <= up_wdata[6];
         up_dac_r1_mode <= up_wdata[5];
@@ -378,7 +382,7 @@ module up_dac_common #(
           8'h03: up_rdata_int <= CONFIG;
           8'h10: up_rdata_int <= {29'd0, up_dac_clk_enb, up_mmcm_resetn, up_resetn};
           8'h11: up_rdata_int <= {31'd0, up_dac_sync};
-          8'h12: up_rdata_int <= {24'd0, up_dac_par_type, up_dac_par_enb, up_dac_r1_mode,
+          8'h12: up_rdata_int <= {15'd0, up_dac_iq8_en, 8'd0, up_dac_par_type, up_dac_par_enb, up_dac_r1_mode,
                               up_dac_datafmt, 4'd0};
           8'h13: up_rdata_int <= {16'd0, up_dac_datarate};
           8'h14: up_rdata_int <= {31'd0, up_dac_frame};
@@ -412,10 +416,11 @@ module up_dac_common #(
 
   // dac control & status
 
-  up_xfer_cntrl #(.DATA_WIDTH(23)) i_xfer_cntrl (
+  up_xfer_cntrl #(.DATA_WIDTH(24)) i_xfer_cntrl (
     .up_rstn (up_rstn),
     .up_clk (up_clk),
-    .up_data_cntrl ({ up_dac_sync,
+    .up_data_cntrl ({ up_dac_iq8_en,
+                      up_dac_sync,
                       up_dac_clksel,
                       up_dac_frame,
                       up_dac_par_type,
@@ -426,7 +431,8 @@ module up_dac_common #(
     .up_xfer_done (up_xfer_done_s),
     .d_rst (dac_rst),
     .d_clk (dac_clk),
-    .d_data_cntrl ({  dac_sync_s,
+    .d_data_cntrl ({  dac_iq8_en,
+                      dac_sync_s,
                       dac_clksel,
                       dac_frame_s,
                       dac_par_type,

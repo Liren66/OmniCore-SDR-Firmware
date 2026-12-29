@@ -147,11 +147,18 @@ module axi_ad9361_tx #(
 
   wire            dac_data_sync_s;
   wire            dac_dds_format_s;
+  wire            dac_iq8_en_s;
+  wire            dac_iq8_ch0_active_s;
+  wire            dac_iq8_ch1_active_s;
   wire    [15:0]  dac_datarate_s;
   wire    [47:0]  dac_data_int_s;
   wire    [ 5:0]  up_wack_s;
   wire    [ 5:0]  up_rack_s;
   wire    [31:0]  up_rdata_s[0:5];
+
+  // dual-gated 8-bit IQ mode (register bit + I enabled without Q)
+  assign dac_iq8_ch0_active_s = dac_iq8_en_s & dac_enable_i0 & ~dac_enable_q0;
+  assign dac_iq8_ch1_active_s = dac_iq8_en_s & dac_enable_i1 & ~dac_enable_q1;
 
   // master/slave
 
@@ -226,12 +233,13 @@ module axi_ad9361_tx #(
     .dac_clk (dac_clk),
     .dac_rst (dac_rst),
     .dac_valid (dac_valid_int),
-    .dma_data (dac_data_i0),
+    .dma_data (dac_iq8_ch0_active_s ? {dac_data_i0[7:0], 8'h00} : dac_data_i0),
     .adc_data (adc_data[11:0]),
     .dac_data (dac_data[11:0]),
     .dac_data_out (dac_data_int_s[11:0]),
     .dac_data_in (dac_data_int_s[23:12]),
     .dac_enable (dac_enable_i0),
+    .dac_force_dma (1'b0),
     .dac_data_sync (dac_data_sync),
     .dac_dds_format (dac_dds_format_s),
     .up_rstn (up_rstn),
@@ -261,12 +269,13 @@ module axi_ad9361_tx #(
     .dac_clk (dac_clk),
     .dac_rst (dac_rst),
     .dac_valid (dac_valid_int),
-    .dma_data (dac_data_q0),
+    .dma_data (dac_iq8_ch0_active_s ? {dac_data_i0[15:8], 8'h00} : dac_data_q0),
     .adc_data (adc_data[23:12]),
     .dac_data (dac_data[23:12]),
     .dac_data_out (dac_data_int_s[23:12]),
     .dac_data_in (dac_data_int_s[11:0]),
     .dac_enable (dac_enable_q0),
+    .dac_force_dma (dac_iq8_ch0_active_s),
     .dac_data_sync (dac_data_sync),
     .dac_dds_format (dac_dds_format_s),
     .up_rstn (up_rstn),
@@ -296,12 +305,13 @@ module axi_ad9361_tx #(
     .dac_clk (dac_clk),
     .dac_rst (dac_rst),
     .dac_valid (dac_valid_int),
-    .dma_data (dac_data_i1),
+    .dma_data (dac_iq8_ch1_active_s ? {dac_data_i1[7:0], 8'h00} : dac_data_i1),
     .adc_data (adc_data[35:24]),
     .dac_data (dac_data[35:24]),
     .dac_data_out (dac_data_int_s[35:24]),
     .dac_data_in (dac_data_int_s[47:36]),
     .dac_enable (dac_enable_i1),
+    .dac_force_dma (1'b0),
     .dac_data_sync (dac_data_sync),
     .dac_dds_format (dac_dds_format_s),
     .up_rstn (up_rstn),
@@ -331,12 +341,13 @@ module axi_ad9361_tx #(
     .dac_clk (dac_clk),
     .dac_rst (dac_rst),
     .dac_valid (dac_valid_int),
-    .dma_data (dac_data_q1),
+    .dma_data (dac_iq8_ch1_active_s ? {dac_data_i1[15:8], 8'h00} : dac_data_q1),
     .adc_data (adc_data[47:36]),
     .dac_data (dac_data[47:36]),
     .dac_data_out (dac_data_int_s[47:36]),
     .dac_data_in (dac_data_int_s[35:24]),
     .dac_enable (dac_enable_q1),
+    .dac_force_dma (dac_iq8_ch1_active_s),
     .dac_data_sync (dac_data_sync),
     .dac_dds_format (dac_dds_format_s),
     .up_rstn (up_rstn),
@@ -369,6 +380,7 @@ module axi_ad9361_tx #(
     .dac_par_type (),
     .dac_par_enb (),
     .dac_r1_mode (dac_r1_mode),
+    .dac_iq8_en (dac_iq8_en_s),
     .dac_datafmt (dac_dds_format_s),
     .dac_datarate (dac_datarate_s),
     .dac_status (1'b1),

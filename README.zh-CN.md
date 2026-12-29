@@ -31,15 +31,15 @@ OmniCore SDR 的板端固件与下载工具仓库。OmniCore SDR 是一块基于
 
 ## 当前版本
 
-**[v2026.12.26](https://github.com/Liren66/OmniCore-SDR-Firmware/releases/tag/v2026.12.26)**：仅更新 `BOOT.bin` 中的 Zynq no-OS 应用（**`SDK_CMD_1.4_20261225_OC122_IQ8ALL`**）；FPGA 位流（`CH32H417_IP` 1.3 `0x01030003`）与 CH32 桥接固件（**1.0.1**）与 `v2026.12.25` 相同。将 AD9361 **内部本振范围拓展至 `47 MHz – 6.2 GHz`**（外部 LO 按 UG-570 保持 `70 MHz – 4 GHz`，推荐配合 **[OmniCore Host 1.1.2](https://github.com/Liren66/OmniCore-SDR-Host/releases/tag/v1.1.2)**）：
-- **RFPLL 修复与范围拓展（`v2026.12.26`）**：修复 `ad9361_calc_rfpll_int_divder()`（严格限定 `vco_div ∈ [0, 6]`，防止 `>6 GHz` 出现 `÷1` 及 `<46.875 MHz` 写入 `7=关闭 LO`）；钳位 `ad9361_rfpll_vco_init()` 中 `SynthLUT` 查表索引；扩展 `ad9361_adi_gt_info[]` 高端增益表上限至 `MAX_CARRIER_FREQ_HZ`；将 VCO 锁相超时收紧至 `~120 ms` 并在失锁时自动回滚恢复上一锁定频点；`ad9361_api.c` 对 `EXT_LO` 保持 `70 MHz – 4 GHz` 保护。
-- **实机验证（`OMNICORE1972907D`，AD9361 `20.2–21.9 °C`）**：全频段扫频确认 `47 MHz – 6200 MHz` 全程零电荷泵过压（`0x247=0x02`, `0x287=0x02`）、5/5 往返调谐锁定、回读精度 `±2 Hz`；`46 MHz` / `6250 MHz` 被干净拒绝；`47 MHz` 下切 `EXT_LO` 被干净拦截；`10 MS/s` 抓包与 2 s `122.88 MS/s 1R1T 8-bit` 全双工压测（`47 MHz` `244.01/243.89 MB/s`、`6200 MHz` `243.89/244.02 MB/s`）均 **0 OVF / 0 UDF / 0 ERR**；`och selftest` PASS。
+**[v2026.12.29](https://github.com/Liren66/OmniCore-SDR-Firmware/releases/tag/v2026.12.29)**：更新 `BOOT.bin` 中的 FPGA 位流（`bit-9f77092d32c6`），在 `axi_ad9361` 内部新增供以太网 libiio 使用的硬件双门控 **8-bit IQ 模式**；`CH32H417_IP` 1.3（`0x01030003`）、Zynq no-OS 应用（`SDK_CMD_1.4_20261225_OC122_IQ8ALL`）及 CH32 桥接固件（**1.0.1**）与 `v2026.12.26` 相同。建议搭配 **[OmniCore-SDR-Linux v1.6.0](https://github.com/Liren66/OmniCore-SDR-Linux/releases/tag/v1.6.0)**（千兆网口 1R 50 MSPS / 2R 25 MSPS 8-bit IQ 与 Linux `47 MHz – 6.2 GHz` 内部本振）及 **[OmniCore Host 1.1.2](https://github.com/Liren66/OmniCore-SDR-Host/releases/tag/v1.1.2)**（USB 3.0）使用：
+- **`axi_ad9361` 硬件双门控 8-bit IQ（`v2026.12.29`）**：新增 `up_adc_iq8_en`（`REG_CNTRL 0x0044 BIT(16)`）与 `up_dac_iq8_en`（`REG_CNTRL_2 0x0048 BIT(16)`），由 `iq8_en && en_i && !en_q` 双门控保护，使能时不影响任何 16-bit 客户端。RX 端采用与 `CH32H417_Fsm.v` 一致的对称奇偶舍入打包 `{round12to8(Q), round12to8(I)}`；TX 端通过 `dac_force_dma` 实现 8→12 位扩展。
+- **时序与实板验证**：Vivado 2018.3 布线后时序 `WNS = +0.085 ns`（`0 / 77,558` 违例）、`WHS = +0.026 ns`（`0 / 75,920` 违例）、`WPWS = +0.264 ns`（`0 / 34,620` 违例）。实机验证：libiio 8-bit 数字回环 0 错误、千兆网口连续采集 1R **50.0 MSPS** / 2R **25.0 MSPS** 0 断档、16-bit libiio 与 USB 3.0 `och selftest` / `och bench 2T2R 30.72M 5s` 均 0 故障。
 
-上一版本：**[v2026.12.25.1](https://github.com/Liren66/OmniCore-SDR-Firmware/releases/tag/v2026.12.25.1)**（修复 `122.88 MS/s` 超频期间宽带模拟 BBF/TIA/TX2 与 `0x3F6` 保持；FPGA 位流 `0x01030003` 同 `v2026.12.25`）。
+上一版本：**[v2026.12.26](https://github.com/Liren66/OmniCore-SDR-Firmware/releases/tag/v2026.12.26)**（拓展 AD9361 内部本振至 `47 MHz – 6.2 GHz` 并修复 RFPLL；外部 LO 按 UG-570 保持 `70 MHz – 4 GHz`）。
 
 | 组件 | 版本 | 需要的 OmniCore Host |
 |---|---|---|
-| Zynq `BOOT.bin` | v2026.12.26（`CH32H417_IP` 1.3 `0x01030003` + `OC_SYNC_AXI` 1.0 + `OC_HOP_ENGINE_AXI` 1.1；`SDK_CMD_1.4_20261225_OC122_IQ8ALL`） | **0.6.0 及以上**；硬件跳频需 **0.9.0+**；UHSIF 训练需 **1.0.1+**；8-bit 零直流偏置收发需 **1.0.3+**；全模式 IQ8 与 122.88 MS/s 1R1T 超频需 **1.1.0+**（宽带 BBF 顺序修复推荐 `1.1.1+`）；**47 MHz – 6.2 GHz 内部 LO 需 1.1.2** |
+| Zynq `BOOT.bin` | v2026.12.29（`CH32H417_IP` 1.3 `0x01030003` + `OC_SYNC_AXI` 1.0 + `OC_HOP_ENGINE_AXI` 1.1 + `axi_ad9361` IQ8；`SDK_CMD_1.4_20261225_OC122_IQ8ALL`） | **0.6.0 及以上**；硬件跳频需 **0.9.0+**；UHSIF 训练需 **1.0.1+**；8-bit 零直流偏置收发需 **1.0.3+**；全模式 IQ8 与 122.88 MS/s 1R1T 超频需 **1.1.0+**（宽带 BBF 顺序修复推荐 `1.1.1+`）；**47 MHz – 6.2 GHz 内部 LO 需 1.1.2**；以太网 libiio 8-bit IQ 需 **[OmniCore-SDR-Linux 1.6.0+](https://github.com/Liren66/OmniCore-SDR-Linux/releases/tag/v1.6.0)** |
 | CH32 桥接 | 1.0.1 | USB 升级需 0.5.0 及以上；每次查询 USB-C 电流需 0.7.1 |
 
 需要旧行为（OCH 0.5.x）请使用 v2026.11.03。历次版本与配套关系见 [更新记录](docs/changelog.md)。

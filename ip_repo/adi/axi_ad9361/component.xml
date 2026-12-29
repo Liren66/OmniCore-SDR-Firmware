@@ -339,7 +339,7 @@
         <spirit:parameters>
           <spirit:parameter>
             <spirit:name>viewChecksum</spirit:name>
-            <spirit:value>ef9a76cf</spirit:value>
+            <spirit:value>0cb42926</spirit:value>
           </spirit:parameter>
         </spirit:parameters>
       </spirit:view>
@@ -355,7 +355,7 @@
         <spirit:parameters>
           <spirit:parameter>
             <spirit:name>viewChecksum</spirit:name>
-            <spirit:value>34dcbf7c</spirit:value>
+            <spirit:value>1adf2691</spirit:value>
           </spirit:parameter>
         </spirit:parameters>
       </spirit:view>
@@ -2124,25 +2124,9 @@
         <spirit:fileType>verilogSource</spirit:fileType>
       </spirit:file>
       <spirit:file>
-        <spirit:name>../xilinx/common/up_xfer_cntrl_constr.xdc</spirit:name>
-        <spirit:userFileType>xdc</spirit:userFileType>
-      </spirit:file>
-      <spirit:file>
-        <spirit:name>../xilinx/common/ad_rst_constr.xdc</spirit:name>
-        <spirit:userFileType>xdc</spirit:userFileType>
-      </spirit:file>
-      <spirit:file>
-        <spirit:name>../xilinx/common/up_xfer_status_constr.xdc</spirit:name>
-        <spirit:userFileType>xdc</spirit:userFileType>
-      </spirit:file>
-      <spirit:file>
-        <spirit:name>../xilinx/common/up_clock_mon_constr.xdc</spirit:name>
-        <spirit:userFileType>xdc</spirit:userFileType>
-      </spirit:file>
-      <spirit:file>
         <spirit:name>axi_ad9361.v</spirit:name>
         <spirit:fileType>verilogSource</spirit:fileType>
-        <spirit:userFileType>CHECKSUM_ed060b0d</spirit:userFileType>
+        <spirit:userFileType>CHECKSUM_b8878433</spirit:userFileType>
       </spirit:file>
     </spirit:fileSet>
     <spirit:fileSet>
@@ -2471,13 +2455,13 @@
       <xilinx:vendorDisplayName>Analog Devices</xilinx:vendorDisplayName>
       <xilinx:vendorURL>http://www.analog.com</xilinx:vendorURL>
       <xilinx:coreRevision>2</xilinx:coreRevision>
-      <xilinx:coreCreationDateTime>2026-10-24T06:48:45Z</xilinx:coreCreationDateTime>
+      <xilinx:coreCreationDateTime>2026-12-29T05:59:34Z</xilinx:coreCreationDateTime>
     </xilinx:coreExtensions>
     <xilinx:packagingInfo>
       <xilinx:xilinxVersion>2018.3</xilinx:xilinxVersion>
       <xilinx:checksum xilinx:scope="busInterfaces" xilinx:value="26ff9acd"/>
       <xilinx:checksum xilinx:scope="memoryMaps" xilinx:value="ca05b4c4"/>
-      <xilinx:checksum xilinx:scope="fileGroups" xilinx:value="1a80a401"/>
+      <xilinx:checksum xilinx:scope="fileGroups" xilinx:value="bf72291a"/>
       <xilinx:checksum xilinx:scope="ports" xilinx:value="ab6fdf37"/>
       <xilinx:checksum xilinx:scope="hdlParameters" xilinx:value="e1ec2ef4"/>
       <xilinx:checksum xilinx:scope="parameters" xilinx:value="681df80e"/>

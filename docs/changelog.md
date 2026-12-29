@@ -6,7 +6,8 @@
 
 | 发布 | FPGA `CH32H417_IP` | SDK 标识 | CH32 桥接 | OmniCore Host |
 |---|---|---|---|---|
-| **v2026.12.26** | 1.3（`0x01030003`，位流不变）+ OC_SYNC_AXI 1.0 + **OC_HOP_ENGINE_AXI 1.1** | `SDK_CMD_1.4_20261225_OC122_IQ8ALL`（拓展内部 LO 至 **47 MHz – 6.2 GHz** + RFPLL 修复） | 1.0.1 | 0.6.0+；跳频 0.9.0+；UHSIF 训练 1.0.1+；全模式 IQ8 与 122.88 MS/s 超频 1.1.0+/1.1.1；**47 MHz – 6.2 GHz 内部 LO 需 1.1.2** |
+| **v2026.12.29** | 1.3（`0x01030003`）+ OC_SYNC_AXI 1.0 + **OC_HOP_ENGINE_AXI 1.1** + **`axi_ad9361` 硬件双门控 IQ8** | `SDK_CMD_1.4_20261225_OC122_IQ8ALL`（不变） | 1.0.1 | 0.6.0+；47 MHz – 6.2 GHz 内部 LO 需 1.1.2；以太网 libiio 8-bit IQ 需 **OmniCore-SDR-Linux 1.6.0+** |
+| v2026.12.26 | 1.3（`0x01030003`，位流不变）+ OC_SYNC_AXI 1.0 + **OC_HOP_ENGINE_AXI 1.1** | `SDK_CMD_1.4_20261225_OC122_IQ8ALL`（拓展内部 LO 至 **47 MHz – 6.2 GHz** + RFPLL 修复） | 1.0.1 | 0.6.0+；跳频 0.9.0+；UHSIF 训练 1.0.1+；全模式 IQ8 与 122.88 MS/s 超频 1.1.0+/1.1.1；**47 MHz – 6.2 GHz 内部 LO 需 1.1.2** |
 | v2026.12.25.1 | 1.3（`0x01030003`，位流不变）+ OC_SYNC_AXI 1.0 + **OC_HOP_ENGINE_AXI 1.1** | `SDK_CMD_1.4_20261225_OC122_IQ8ALL`（修复超频下宽带 BBF/TIA/TX2 与 `0x3F6` 保持） | 1.0.1 | 0.6.0+；跳频 0.9.0+；UHSIF 训练 1.0.1+；全模式 IQ8 与 122.88 MS/s 1R1T 超频推荐 **1.1.1** |
 | v2026.12.25 | 1.3（`0x01030003`，全模式 IQ8 单通道 4096×96 FIFO + 1R1T 122.88 MS/s 超频）+ OC_SYNC_AXI 1.0 + **OC_HOP_ENGINE_AXI 1.1** | `SDK_CMD_1.4_20261225_OC122_IQ8ALL` | 1.0.1 | 0.6.0+；跳频 0.9.0+；UHSIF 训练 1.0.1+；全模式 IQ8 与 122.88 MS/s 1R1T 超频需 **1.1.0+** |
 | v2026.12.07 | 1.3（`0x01030002` rev16，RX IQ8 对称奇偶舍入 `round12to8` 消除 -45 dBFS 直流偏置）+ OC_SYNC_AXI 1.0 + **OC_HOP_ENGINE_AXI 1.1** | `SDK_CMD_1.3_20261202_HOP` | 1.0.1 | 0.6.0+；跳频 0.9.0+；`och uhsif-train` 1.0.1+；8-bit 零偏置收发推荐 **1.0.3+** |
@@ -21,6 +22,23 @@
 | v2026.10.29 / .1 | 1.1 | `SDK_CMD_1.0_20261026_VCXO` | 无版本号、无 Bootloader | 0.5.x 及以前 |
 
 `BOOT.bin` 与 OmniCore Host 必须按上表配套；CH32 桥接固件对数据内容透明，与 Zynq 固件版本无关。
+
+## v2026.12.29：`axi_ad9361` 硬件双门控 8-bit IQ 模式（供 Linux libiio 使用）
+
+仅更新 `BOOT.bin` 中的 FPGA 位流（`bit-9f77092d32c6`，SHA-256 `9f77092d32c6d2e87d911176ffbaf9698e13c377e2e00c7c017d52104c19ae26`）；`CH32H417_IP`（`0x01030003`）、Zynq no-OS 应用（`SDK_CMD_1.4_20261225_OC122_IQ8ALL`）与 CH32 桥接固件（`1.0.1`）均保持不变。以太网 `libiio` 8-bit IQ 传输需配合 **[OmniCore-SDR-Linux v1.6.0](https://github.com/Liren66/OmniCore-SDR-Linux/releases/tag/v1.6.0)** 使用。
+
+- **RTL 改动（均在 `axi_ad9361` IP 内部，无外部 BD 端口变更）**：
+  - `ip_repo/adi/common/up_adc_common.v`：`REG_CNTRL (0x0044)` 新增 `BIT(16)` `up_adc_iq8_en`，经 `up_xfer_cntrl #(.DATA_WIDTH(38))` 跨时钟域输出 `adc_iq8_en`。
+  - `ip_repo/adi/axi_ad9361/axi_ad9361_rx.v`：引出 `adc_iq8_en`。
+  - `ip_repo/adi/common/up_dac_common.v`：`REG_CNTRL_2 (0x0048)` 新增 `BIT(16)` `up_dac_iq8_en`，经 `up_xfer_cntrl #(.DATA_WIDTH(24))` 跨时钟域输出 `dac_iq8_en`。
+  - `ip_repo/adi/axi_ad9361/axi_ad9361_tx_channel.v`：新增 `dac_force_dma` 输入，在不改变 `dac_enable_int` 的前提下将数据多路选择切至 `dma_data[15:4]`。
+  - `ip_repo/adi/axi_ad9361/axi_ad9361_tx.v`：双门控 `dac_iq8_ch0_active_s = dac_iq8_en_s & dac_enable_i0 & ~dac_enable_q0`（ch1 同理），将 `{dac_data_i0[7:0], 8'h00}` 与 `{dac_data_i0[15:8], 8'h00}` 扩展送往 I/Q 通道。
+  - `ip_repo/adi/axi_ad9361/axi_ad9361.v`：双门控 `adc_iq8_ch0_active_s = adc_iq8_en_s & adc_enable_i0 & ~adc_enable_q0`（ch1 同理），采用与 `CH32H417_Fsm.v` 一致的对称奇偶舍入打包 `{round12to8(adc_data_q0_s[11:0]), round12to8(adc_data_i0_s[11:0])}`。
+  - 新增 `scripts/build_iio_iq8_bitstream.tcl`（刷新 `component.xml` 校验、清理 IP 缓存并重编位流）。
+- **时序与实板验证（Vivado 2018.3）**：
+  - 布线后时序：`WNS = +0.085 ns`（`0 / 77,558` 违例）、`WHS = +0.026 ns`（`0 / 75,920` 违例）、`WPWS = +0.264 ns`（`0 / 34,620` 违例）。
+  - 实机验证（搭配 Linux `6.1.70-OmniCore-SDR`）：`iq_mode=8bit` 下 `TX16→RX8` / `TX8→RX8` 数字回环 **0 误码**、单音 FFT 杂散干净（DC `-156.5 / -168.6 dBc`）、双门控保护下 16-bit 采集 `err_I=0, err_Q=0`；千兆网口连续采集 1R **50.0 MSPS** / 2R **25.0 MSPS**（134.2 MB）**0 断档**。
+  - 回归验证：16-bit libiio `iio_integrity.ps1`（`13.5 MSPS 4ch` 0 错误 / 0 断档）、`iio_tx_loopback.ps1`（RX1 `+316.5 dB` / RX2 `+316.3 dB`）、USB 3.0 `och selftest`（PASS）与 `och bench`（`2T2R 30.72M 12-bit 5s`，`368.64 MB/s`，0 故障）。
 
 ## v2026.12.26：拓展 AD9361 内部本振范围至 `47 MHz – 6.2 GHz`（含 RFPLL 修复）
 

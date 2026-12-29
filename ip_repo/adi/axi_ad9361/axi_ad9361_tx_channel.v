@@ -63,6 +63,7 @@ module axi_ad9361_tx_channel #(
   // processor interface
 
   output          dac_enable,
+  input           dac_force_dma,
   input           dac_data_sync,
   input           dac_dds_format,
 
@@ -275,14 +276,18 @@ module axi_ad9361_tx_channel #(
   assign dac_data_out = (DISABLE == 1) ? 12'd0 : dac_data_out_int;
 
   always @(posedge dac_clk) begin
-    case (dac_data_sel_s)
-      4'h9: dac_data_out_int <= dac_pn_data;
-      4'h8: dac_data_out_int <= adc_data;
-      4'h3: dac_data_out_int <= 12'd0;
-      4'h2: dac_data_out_int <= dma_data[15:4];
-      4'h1: dac_data_out_int <= dac_pat_data[15:4];
-      default: dac_data_out_int <= dac_dds_data_s;
-    endcase
+    if (dac_force_dma == 1'b1) begin
+      dac_data_out_int <= dma_data[15:4];
+    end else begin
+      case (dac_data_sel_s)
+        4'h9: dac_data_out_int <= dac_pn_data;
+        4'h8: dac_data_out_int <= adc_data;
+        4'h3: dac_data_out_int <= 12'd0;
+        4'h2: dac_data_out_int <= dma_data[15:4];
+        4'h1: dac_data_out_int <= dac_pat_data[15:4];
+        default: dac_data_out_int <= dac_dds_data_s;
+      endcase
+    end
   end
 
   // prbs sequences
